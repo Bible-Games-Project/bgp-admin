@@ -4,12 +4,12 @@ import { randomBytes } from "node:crypto";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import {
   PREVIEW_WORKFLOW_PATH,
-  buildPreviewDeployWorkflowYaml,
+  previewWorkflowYamlFor,
   commitPreviewWorkflow,
   findRepoProblem,
 } from "@/lib/github.functions";
 import { assertNotSelfRepo, isSelfRepo } from "@/lib/self-repo";
-import { requireWebGame } from "@/lib/app-kind";
+import { buildRepoOf, NOT_A_WEB_GAME_MESSAGE, requireWebGame } from "@/lib/app-kind";
 
 async function assertAdmin(supabase: any, userId: string) {
   const { data, error } = await supabase
@@ -697,23 +697,33 @@ export const checkPreviewDeployWorkflow = createServerFn({ method: "POST" })
   .inputValidator((i) => z.object({ appId: z.string().uuid() }).parse(i))
   .handler(async ({ data, context }) => {
     await assertAdmin(context.supabase, context.userId);
-    const app = await loadApp(context.supabase, data.appId);
-    const branch = app.default_ref || "main";
-    const url = `https://api.github.com/repos/${app.github_owner}/${app.github_repo}/contents/${PREVIEW_WORKFLOW_PATH}?ref=${encodeURIComponent(branch)}`;
+    // A web game's repo, or the project of an RPG Maker game, which the Build chat edits
+    // and previews too (app-kind.ts buildRepoOf).
+    const { data: row, error } = await context.supabase
+      .from("apps")
+      .select("*")
+      .eq("id", data.appId)
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!row) throw new Error("App not found");
+    const repo = buildRepoOf(row);
+    if (!repo) throw new Error(NOT_A_WEB_GAME_MESSAGE);
+    const branch = row.default_ref || "main";
+    const url = `https://api.github.com/repos/${repo.owner}/${repo.repo}/contents/${PREVIEW_WORKFLOW_PATH}?ref=${encodeURIComponent(branch)}`;
     const res = await fetch(url, { headers: githubHeaders() });
     // A file committed by an older bgp-admin can break later: the first generator relied
     // on cloudflare/pages-action, which GitHub no longer serves.
-    const outdated = res.ok && (await readBase64File(res)) !== buildPreviewDeployWorkflowYaml();
+    const outdated = res.ok && (await readBase64File(res)) !== previewWorkflowYamlFor(repo.engine);
     const disabled = await isPreviewDisabled(context.supabase, data.appId);
     // Only an app whose repo runs preview-deploy.yml has a Pages site; for any other the
     // address doesn't exist, so the console shows no preview link at all. bgp-admin
     // itself deploys to Workers, not Pages.
-    const hasPreview = res.ok && !disabled && !isSelfRepo(app.github_owner, app.github_repo);
+    const hasPreview = res.ok && !disabled && !isSelfRepo(repo.owner, repo.repo);
     return {
       exists: res.ok,
       outdated,
       disabled,
-      previewUrl: hasPreview ? `https://bgp-${app.github_repo}.pages.dev` : null,
+      previewUrl: hasPreview ? `https://bgp-${repo.repo}.pages.dev` : null,
     };
   });
 

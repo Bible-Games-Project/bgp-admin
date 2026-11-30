@@ -713,11 +713,16 @@ export function previewDeployState(
 }
 
 /** The message "Ask Claude to fix it" sends when a preview build fails. */
-export function fixPreviewPrompt(error: string) {
+export function fixPreviewPrompt(error: string, engine: string | null = null) {
   const excerpt = error.trim()
     ? `\n\nThis is what the build printed:\n\n\`\`\`\n${error.trim().slice(-4000)}\n\`\`\``
     : "";
-  return `The preview build on GitHub failed after your last change, so the preview didn't update. Find out why, fix it, and check that \`bun run build\` passes.${excerpt}`;
+  // An RPG Maker game has no build: the preview checks its data files and scripts.
+  const check =
+    engine === "rpgmaker"
+      ? "check that every file in data/ is valid JSON and every script in js/ passes `node --check`"
+      : "check that `bun run build` passes";
+  return `The preview build on GitHub failed after your last change, so the preview didn't update. Find out why, fix it, and ${check}.${excerpt}`;
 }
 
 /** What wrangler prints when Cloudflare's own servers fail, not the game. */

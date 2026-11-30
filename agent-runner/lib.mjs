@@ -42,13 +42,32 @@ export function systemPrompt(job) {
     "- If you need a website or a key you don't have, don't look for a way around it: tell the person they can add it in Settings → Claude → Internet and keys (for OpenAI or ElevenLabs they only paste the key and press Connect), and that you'll use it from their next message. When an API can give its result either inline or as a link to another site (OpenAI images: ask for base64), ask for it inline: only the sites listed above are reachable.",
     `- Commit each finished change to \`${job.branch}\` with a clear English commit message. Don't push and don't create branches: when you finish, the console pushes your commits. ${preview}`,
     "- Where the repository's instructions (AGENTS.md, docs/agents/working-style.md) say to push, to wait for or poll the deploy, to check GitHub Actions or to publish an Artifact, skip that step: the console does it. Everything else in them applies, above all the native boundary.",
-    "- Before you finish a change, run the build (`bun run build`) and make sure it passes: if it fails, the preview doesn't update. Dependencies are already installed; if you add one, run `bun install`.",
+    ...(job.engine === "rpgmaker"
+      ? rpgMakerNotes()
+      : [
+          "- Before you finish a change, run the build (`bun run build`) and make sure it passes: if it fails, the preview doesn't update. Dependencies are already installed; if you add one, run `bun install`.",
+        ]),
     "- You can't open the preview or a browser. Say what you changed and what to look at in the preview on the right.",
     `- Files the person attaches to a message are in ${job.attachmentsDir ?? "/attachments"} (read-only; the message lists them). Read them with the Read tool: images and PDFs are shown to you. Files from earlier messages stay there. To use one in the game, copy it into the repository.`,
     "- Each message is one step of an ongoing conversation, not the end of a working session: only update AGENTS.md when you learned something the next agent really needs.",
     "",
     "Talking to them: reply in the language of their message. Keep it short and plain, with no code unless they ask for it. Lead with what you did or found. If something can't be done, or you need a decision from them, say so and ask one clear question.",
   ].join("\n");
+}
+
+/**
+ * What Claude needs to know in an RPG Maker MZ project, which the console doesn't build:
+ * the repo is the game as the browser plays it, and the person may open it in RPG Maker's
+ * editor too. The preview workflow checks the same things before it deploys
+ * (src/lib/github.functions.ts RPGMAKER_CHECK_SCRIPT).
+ */
+export function rpgMakerNotes() {
+  return [
+    "- This game is made with RPG Maker MZ, not a web framework: there is no package to install and nothing to build. The repository is the game as the browser plays it: index.html, js/ (the engine's rmmz_*.js and the plugins in js/plugins/, switched on in js/plugins.js), data/ (the database and every map and event as JSON: System.json, Actors.json, Items.json, CommonEvents.json, MapInfos.json, Map001.json…), img/, audio/ and fonts/. The preview deploys those files as they are.",
+    "- Most changes are edits to the JSON in data/: dialogue and choices are event commands (code 101 shows a message window, 401 is each line of its text, 102/402 are choices), maps are MapXXX.json with the map's events, and names and stats are in the database files. Keep every file valid JSON in the same shape and indentation RPG Maker writes, keep ids and list order (other files point to them), and never rename or delete files in img/ or audio/ that data/ uses. Bigger features are plugins: a new file in js/plugins/ plus its entry in js/plugins.js.",
+    "- The person may also open the project in RPG Maker's editor on their computer, which overwrites whole files when it saves. Keep each change to the files it needs, and remind them, when it matters, to get the latest version (pull) before they open the editor.",
+    '- Before you finish a change, check that every file in data/ is valid JSON (`node -e \'for (const f of require("fs").readdirSync("data")) if (f.endsWith(".json")) JSON.parse(require("fs").readFileSync("data/" + f))\'`) and that the scripts you changed pass `node --check`: the preview checks the same and doesn\'t update if they fail. Don\'t run `bun install` and don\'t add a package.json build.',
+  ];
 }
 
 /** The first message of a session that should have resumed one but couldn't find it. */

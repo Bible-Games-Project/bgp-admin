@@ -274,6 +274,16 @@ test("systemPrompt says how this environment differs", () => {
   expect(systemPrompt({ ...job, attachmentsDir: "/tmp/att" })).toContain("/tmp/att");
 });
 
+test("systemPrompt tells Claude an RPG Maker game has nothing to build", () => {
+  const web = systemPrompt(job);
+  expect(web).toContain("bun run build");
+  expect(web).not.toContain("RPG Maker");
+  const rpg = systemPrompt({ ...job, engine: "rpgmaker" });
+  expect(rpg).toContain("RPG Maker MZ");
+  expect(rpg).toContain("valid JSON");
+  expect(rpg).not.toContain("run the build (`bun run build`)");
+});
+
 describe("attachments", () => {
   test("the message lists the files where Claude finds them", () => {
     const files = [

@@ -5,6 +5,7 @@ import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { githubHeaders, PREVIEW_WORKFLOW_PATH } from "@/lib/github.functions";
 import { PREVIEW_DISABLED_STEP } from "@/lib/capacitor.functions";
 import { isSelfRepo } from "@/lib/self-repo";
+import { buildRepoOf } from "@/lib/app-kind";
 import {
   ATTACHMENTS_BUCKET,
   ENVIRONMENT_RUNNER_VERSION,
@@ -365,12 +366,12 @@ async function claimTurn(turn: any, now: Date) {
       .eq("id", turn.id);
     return null;
   };
-  const [{ data: app }, { data: chat }, { data: settingRows }, { data: runner }] =
+  const [{ data: row }, { data: chat }, { data: settingRows }, { data: runner }] =
     await Promise.all([
       turn.app_id
         ? db()
             .from("apps")
-            .select("id, github_owner, github_repo, default_ref")
+            .select("id, github_owner, github_repo, default_ref, source_owner, source_repo, engine")
             .eq("id", turn.app_id)
             .maybeSingle()
         : { data: null },
@@ -378,6 +379,16 @@ async function claimTurn(turn: any, now: Date) {
       db().from("app_settings").select("key, value").in("key", AGENT_SETTING_KEYS),
       db().from("agent_runner").select("usage").eq("id", "main").maybeSingle(),
     ]);
+  // The repo the Build chat works in: a web game's own, or an RPG Maker game's project.
+  const buildRepo = row ? buildRepoOf(row) : null;
+  const app = row
+    ? {
+        ...row,
+        github_owner: buildRepo?.owner ?? null,
+        github_repo: buildRepo?.repo ?? null,
+        engine: buildRepo?.engine ?? null,
+      }
+    : null;
   const settings = agentSettingsFrom(settingRows ?? []);
   // Queued before the share ran out (another game's message used the rest): not started.
   const budget = await weeklyBudgetNow(settings.weeklyBudgetPercent, runner?.usage ?? null, now, {
@@ -470,6 +481,9 @@ async function claimTurn(turn: any, now: Date) {
     sessionId: chat?.session_id ?? null,
     repo: { owner: app.github_owner, name: app.github_repo },
     branch: app.default_ref || "main",
+    // Set for a game made with another engine: the server skips the install and tells
+    // Claude how that engine's project works (agent-runner/lib.mjs systemPrompt).
+    engine: app.engine,
     previewUrl,
     deployKey: key?.public_key ?? null,
     author: { email: turn.created_by_email },
@@ -722,17 +736,20 @@ async function registerRepoKey(body: Record<string, unknown>) {
   const publicKey = (str(body.publicKey, 1000) ?? "").trim();
   if (!isDeployKey(publicKey)) throw new AgentApiError("Not an ed25519 public key");
   const [owner, name] = repo.split("/");
-  if (!owner || !name) throw new AgentApiError("repo must be owner/name");
+  if (!owner || !name || !/^[\w.-]+$/.test(owner) || !/^[\w.-]+$/.test(name))
+    throw new AgentApiError("repo must be owner/name");
   if (isSelfRepo(owner, name)) throw new AgentApiError("Not for the console's own repo", 403);
   const { data: apps } = await db()
     .from("apps")
-    .select("github_owner, github_repo")
-    .ilike("github_repo", name);
-  const known = (apps ?? []).some(
-    (a: any) =>
-      a.github_owner?.toLowerCase() === owner.toLowerCase() &&
-      a.github_repo?.toLowerCase() === name.toLowerCase(),
-  );
+    .select("github_owner, github_repo, source_owner, source_repo, engine")
+    .or(`github_repo.ilike.${name},source_repo.ilike.${name}`);
+  // A web game's repo, or the project an RPG Maker game is edited in.
+  const known = (apps ?? []).some((a: any) => {
+    const r = buildRepoOf(a);
+    return (
+      r?.owner.toLowerCase() === owner.toLowerCase() && r.repo.toLowerCase() === name.toLowerCase()
+    );
+  });
   if (!known) throw new AgentApiError("That repo isn't a game in the console", 403);
 
   const base = `https://api.github.com/repos/${owner}/${name}/keys`;

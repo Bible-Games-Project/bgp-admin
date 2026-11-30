@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { appStoreIds, isOnAnyStore, isWebGame, requireWebGame } from "./app-kind";
+import { appStoreIds, buildRepoOf, isOnAnyStore, isWebGame, requireWebGame } from "./app-kind";
 
 const webGame = {
   github_owner: "Bible-Games-Project",
@@ -66,5 +66,35 @@ describe("isWebGame", () => {
   test("requireWebGame refuses any other game with a message that says why", () => {
     expect(() => requireWebGame({ github_owner: null, github_repo: null })).toThrow(/isn't a web game/);
     expect(requireWebGame(webGame)).toBe(webGame);
+  });
+});
+
+describe("buildRepoOf", () => {
+  test("a web game is edited in its own repo", () => {
+    expect(buildRepoOf(webGame)).toEqual({
+      owner: "Bible-Games-Project",
+      repo: "eden-choice-chronicles",
+      engine: null,
+    });
+  });
+
+  test("an RPG Maker game is edited in its project's repo", () => {
+    expect(
+      buildRepoOf({
+        github_owner: null,
+        github_repo: null,
+        source_owner: "biblegamesproject",
+        source_repo: "didactic-jesus-game",
+        engine: "rpgmaker",
+      }),
+    ).toEqual({ owner: "biblegamesproject", repo: "didactic-jesus-game", engine: "rpgmaker" });
+  });
+
+  test("a game made with another engine has nothing to edit", () => {
+    expect(buildRepoOf({ github_owner: null, github_repo: null })).toBeNull();
+    expect(
+      buildRepoOf({ source_owner: "biblegamesproject", source_repo: "x", engine: "unity" }),
+    ).toBeNull();
+    expect(buildRepoOf({ source_owner: null, source_repo: "x", engine: "rpgmaker" })).toBeNull();
   });
 });

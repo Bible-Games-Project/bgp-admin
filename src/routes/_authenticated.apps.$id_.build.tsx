@@ -472,7 +472,7 @@ function BuildPage() {
               const error =
                 deployQ.data && "error" in deployQ.data ? (deployQ.data.error ?? "") : "";
               setTab("chat");
-              send.mutate({ prompt: fixPreviewPrompt(error) });
+              send.mutate({ prompt: fixPreviewPrompt(error, q.data?.app.engine ?? null) });
             }}
             onRetry={() => sha && retry.mutate(sha)}
             retrying={retrying}

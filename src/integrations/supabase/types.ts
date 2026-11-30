@@ -456,6 +456,7 @@ export type Database = {
           bundle_id: string | null
           created_at: string
           default_ref: string
+          engine: string | null
           full_game_id: string | null
           github_owner: string | null
           github_repo: string | null
@@ -467,6 +468,8 @@ export type Database = {
           notes: string | null
           slug: string
           sort_order: number | null
+          source_owner: string | null
+          source_repo: string | null
           steam_app_id: number | null
           updated_at: string
         }
@@ -475,6 +478,7 @@ export type Database = {
           bundle_id?: string | null
           created_at?: string
           default_ref?: string
+          engine?: string | null
           full_game_id?: string | null
           github_owner?: string | null
           github_repo?: string | null
@@ -486,6 +490,8 @@ export type Database = {
           notes?: string | null
           slug: string
           sort_order?: number | null
+          source_owner?: string | null
+          source_repo?: string | null
           steam_app_id?: number | null
           updated_at?: string
         }
@@ -494,6 +500,7 @@ export type Database = {
           bundle_id?: string | null
           created_at?: string
           default_ref?: string
+          engine?: string | null
           full_game_id?: string | null
           github_owner?: string | null
           github_repo?: string | null
@@ -505,6 +512,8 @@ export type Database = {
           notes?: string | null
           slug?: string
           sort_order?: number | null
+          source_owner?: string | null
+          source_repo?: string | null
           steam_app_id?: number | null
           updated_at?: string
         }

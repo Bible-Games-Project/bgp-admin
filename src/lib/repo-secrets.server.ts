@@ -48,10 +48,11 @@ export const encryptSecret = (publicKeyB64: string, value: string): string => {
 export const setRepoSecrets = async (
   repoName: string,
   secrets: { name: string; value: string }[],
+  owner: string = ORG,
 ): Promise<string[]> => {
   if (!secrets.length) return [];
 
-  const pkRes = await fetch(`${GITHUB_API}/repos/${ORG}/${repoName}/actions/secrets/public-key`, {
+  const pkRes = await fetch(`${GITHUB_API}/repos/${owner}/${repoName}/actions/secrets/public-key`, {
     headers: githubHeaders(),
   });
   if (!pkRes.ok) return secrets.map((s) => s.name);
@@ -59,7 +60,7 @@ export const setRepoSecrets = async (
 
   const failed: string[] = [];
   for (const s of secrets) {
-    const res = await fetch(`${GITHUB_API}/repos/${ORG}/${repoName}/actions/secrets/${s.name}`, {
+    const res = await fetch(`${GITHUB_API}/repos/${owner}/${repoName}/actions/secrets/${s.name}`, {
       method: "PUT",
       headers: { ...githubHeaders(), "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -91,4 +92,33 @@ export const ensurePublishTelegramSecrets = async (repoName: string): Promise<st
   const present = new Set((body.secrets ?? []).map((s) => s.name));
   if (present.has("TELEGRAM_BOT_TOKEN") && present.has("TELEGRAM_CHAT_ID")) return [];
   return setRepoSecrets(repoName, await telegramSecrets());
+};
+
+// The Cloudflare secrets the preview workflow deploys with. Repos made by "create repo"
+// get them then; a game linked another way (the RPG Maker project of Didactic Jesus Game,
+// in Joan's own GitHub account rather than the organization) gets them when its preview
+// is turned on. A repo that has both is left alone. Returns the names that could not be set.
+export const ensurePreviewCloudflareSecrets = async (
+  owner: string,
+  repoName: string,
+): Promise<string[]> => {
+  const token = process.env.CLOUDFLARE_API_TOKEN;
+  const account = process.env.CLOUDFLARE_ACCOUNT_ID;
+  const names = ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"];
+  if (!token || !account) return names;
+  const res = await fetch(`${GITHUB_API}/repos/${owner}/${repoName}/actions/secrets?per_page=100`, {
+    headers: githubHeaders(),
+  });
+  if (!res.ok) return names;
+  const body = (await res.json()) as { secrets?: { name: string }[] };
+  const present = new Set((body.secrets ?? []).map((s) => s.name));
+  if (names.every((n) => present.has(n))) return [];
+  return setRepoSecrets(
+    repoName,
+    [
+      { name: "CLOUDFLARE_API_TOKEN", value: token },
+      { name: "CLOUDFLARE_ACCOUNT_ID", value: account },
+    ],
+    owner,
+  );
 };

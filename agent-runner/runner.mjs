@@ -620,6 +620,8 @@ async function checkRepo(job, repo) {
 // bun install, inside the container (it runs the packages' install scripts), and only when
 // the package files changed since the last time.
 async function installDependencies(job, repo, reporter) {
+  // An RPG Maker project's package.json only describes its desktop window: nothing to install.
+  if (job.engine) return;
   if (!existsSync(join(repo.repoDir, "package.json"))) return;
   const hash = createHash("sha256");
   for (const file of ["package.json", "bun.lock", "bun.lockb", "package-lock.json"]) {

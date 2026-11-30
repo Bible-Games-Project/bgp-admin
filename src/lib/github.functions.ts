@@ -178,10 +178,13 @@ export async function commitPreviewWorkflow({
   owner,
   repo,
   branch,
+  engine = null,
 }: {
   owner: string;
   repo: string;
   branch: string;
+  /** Set for a game made with another engine (app-kind.ts buildRepoOf). */
+  engine?: string | null;
 }): Promise<{ committed: boolean; commitUrl?: string; sha?: string }> {
   const apiUrl = `https://api.github.com/repos/${owner}/${repo}/contents/${PREVIEW_WORKFLOW_PATH}`;
 
@@ -194,7 +197,7 @@ export async function commitPreviewWorkflow({
     sha = existing.sha;
   }
 
-  const base64Content = Buffer.from(buildPreviewDeployWorkflowYaml()).toString("base64");
+  const base64Content = Buffer.from(previewWorkflowYamlFor(engine)).toString("base64");
   const putRes = await fetch(apiUrl, {
     method: "PUT",
     headers: { ...githubHeaders(), "Content-Type": "application/json" },
@@ -217,6 +220,101 @@ export async function commitPreviewWorkflow({
     commitUrl: result.commit?.html_url as string | undefined,
     sha: result.commit?.sha as string | undefined,
   };
+}
+
+/**
+ * The checks the RPG Maker preview runs before it deploys, written to a file by the
+ * workflow: every data/*.json must parse (the game stops on a broken map or event) and
+ * every script must be valid JavaScript. They stand in for the build of a web game.
+ */
+export const RPGMAKER_CHECK_SCRIPT = [
+  'const fs = require("fs");',
+  'const path = require("path");',
+  'const { execFileSync } = require("child_process");',
+  "let bad = 0;",
+  'const list = (dir, ext) => (fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith(ext)).map((f) => path.join(dir, f)) : []);',
+  'for (const file of list("data", ".json")) {',
+  "  try {",
+  '    JSON.parse(fs.readFileSync(file, "utf8"));',
+  "  } catch (e) {",
+  '    console.log("::error file=" + file + "::" + file + " is not valid JSON: " + e.message);',
+  "    bad++;",
+  "  }",
+  "}",
+  'for (const file of [...list("js", ".js"), ...list("js/plugins", ".js")]) {',
+  "  try {",
+  '    execFileSync(process.execPath, ["--check", file], { stdio: "pipe" });',
+  "  } catch (e) {",
+  '    console.log("::error file=" + file + "::" + String(e.stderr).trim().split("\\n").slice(0, 5).join(" "));',
+  "    bad++;",
+  "  }",
+  "}",
+  'if (!fs.existsSync("index.html")) {',
+  '  console.log("::error::index.html is missing, so there is no game to play");',
+  "  bad++;",
+  "}",
+  'console.log(bad ? bad + " problem(s) found" : "The game\'s data and scripts are fine");',
+  "process.exit(bad ? 1 : 0);",
+];
+
+/**
+ * The preview of an RPG Maker MZ game: its project already is the web game (index.html,
+ * js/, data/, img/, audio/), so there is nothing to build. The workflow checks the data
+ * and the scripts, copies the files a player needs and deploys them to the same
+ * bgp-<repo>.pages.dev the Build chat shows for web games.
+ */
+export function buildRpgMakerPreviewWorkflowYaml(): string {
+  return [
+    "name: Preview Deploy (Cloudflare Pages)",
+    "",
+    "on:",
+    "  push:",
+    "    branches: [main]",
+    "  workflow_dispatch: {}",
+    "",
+    "permissions:",
+    "  contents: read",
+    "",
+    "jobs:",
+    "  preview:",
+    "    runs-on: ubuntu-latest",
+    "    steps:",
+    "      - uses: actions/checkout@v4",
+    "",
+    "      - uses: oven-sh/setup-bun@v2",
+    "        with:",
+    "          bun-version: latest",
+    "",
+    // Named Build so the console reads a failure here the way it reads a broken build.
+    "      - name: Build",
+    "        run: |",
+    "          cat > \"$RUNNER_TEMP/check-game.cjs\" <<'CHECK'",
+    ...RPGMAKER_CHECK_SCRIPT.map((line) => `          ${line}`),
+    "          CHECK",
+    "          node \"$RUNNER_TEMP/check-game.cjs\"",
+    "          mkdir -p \"$RUNNER_TEMP/site\"",
+    "          rsync -a --exclude .git --exclude .github --exclude save --exclude node_modules \\",
+    "            --exclude '*.rmmzproject' --exclude CLAUDE.md --exclude AGENTS.md ./ \"$RUNNER_TEMP/site/\"",
+    "",
+    "      - name: Deploy to Cloudflare Pages",
+    "        env:",
+    "          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}",
+    "          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}",
+    "          PROJECT: bgp-${{ github.event.repository.name }}",
+    "        run: |",
+    '          if ! curl -sf -o /dev/null -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \\',
+    '            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PROJECT"; then',
+    '            echo "Creating the Cloudflare Pages project $PROJECT"',
+    '            bunx wrangler@4 pages project create "$PROJECT" --production-branch=main',
+    "          fi",
+    '          bunx wrangler@4 pages deploy "$RUNNER_TEMP/site" --project-name="$PROJECT" --branch=main',
+    "",
+  ].join("\n");
+}
+
+/** The preview workflow a game's repo should have, by its engine (null: a web game). */
+export function previewWorkflowYamlFor(engine: string | null | undefined): string {
+  return engine === "rpgmaker" ? buildRpgMakerPreviewWorkflowYaml() : buildPreviewDeployWorkflowYaml();
 }
 
 const createRepoInput = z.object({

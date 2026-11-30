@@ -38,6 +38,35 @@ export function requireWebGame<T extends RepoFields>(app: T) {
   return app;
 }
 
+/**
+ * Engines whose project the Build chat can edit even though the console doesn't build the
+ * game: RPG Maker MZ keeps it as JavaScript plus JSON maps and events, and its index.html
+ * plays in a browser as it is, so the preview is the repo's own files.
+ */
+export const EDITABLE_ENGINES = ["rpgmaker"] as const;
+export type EditableEngine = (typeof EDITABLE_ENGINES)[number];
+
+type BuildFields = RepoFields & {
+  source_owner?: string | null;
+  source_repo?: string | null;
+  engine?: string | null;
+};
+
+/** The repo the Build chat works in, and the engine when it isn't a web game. */
+export type BuildRepo = { owner: string; repo: string; engine: EditableEngine | null };
+
+/**
+ * Where the Build chat edits a game: a web game's own repo, or the project of a game made
+ * with an engine the chat can edit (source_owner/source_repo). Null for any other game.
+ */
+export function buildRepoOf(app: BuildFields): BuildRepo | null {
+  if (isWebGame(app)) return { owner: app.github_owner, repo: app.github_repo, engine: null };
+  const engine = EDITABLE_ENGINES.find((e) => e === app.engine);
+  const owner = app.source_owner?.trim();
+  const repo = app.source_repo?.trim();
+  return engine && owner && repo ? { owner, repo, engine } : null;
+}
+
 export type AppStoreIds = {
   /** App Store Connect bundle ID. */
   ios: string | null;

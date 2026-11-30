@@ -4,7 +4,8 @@ mock.module("@/lib/telegram.server", () => ({ telegramChatId: async () => "-100c
 // github.functions imports the agent docs, which only load under Vite.
 mock.module("@/lib/agent-docs.server", () => ({ commitAgentDocs: async () => [] }));
 
-const { ensurePublishTelegramSecrets } = await import("@/lib/repo-secrets.server");
+const { ensurePublishTelegramSecrets, ensurePreviewCloudflareSecrets } =
+  await import("@/lib/repo-secrets.server");
 
 // A 32-byte public key, as GitHub returns it.
 const PUBLIC_KEY = btoa(String.fromCharCode(...new Uint8Array(32).fill(7)));
@@ -57,5 +58,30 @@ describe("ensurePublishTelegramSecrets", () => {
       "TELEGRAM_BOT_TOKEN",
       "TELEGRAM_CHAT_ID",
     ]);
+  });
+
+  it("sets the Cloudflare secrets on a repo outside the organization", async () => {
+    process.env.CLOUDFLARE_API_TOKEN = "cf";
+    process.env.CLOUDFLARE_ACCOUNT_ID = "acct";
+    stubGithub([]);
+    expect(
+      await ensurePreviewCloudflareSecrets("biblegamesproject", "didactic-jesus-game"),
+    ).toEqual([]);
+    const puts = calls.filter((c) => c.method === "PUT");
+    expect(puts.map((c) => c.url.split("/").pop())).toEqual([
+      "CLOUDFLARE_API_TOKEN",
+      "CLOUDFLARE_ACCOUNT_ID",
+    ]);
+    expect(puts.every((c) => c.url.includes("/repos/biblegamesproject/didactic-jesus-game/"))).toBe(
+      true,
+    );
+  });
+
+  it("leaves Cloudflare secrets that are already there", async () => {
+    process.env.CLOUDFLARE_API_TOKEN = "cf";
+    process.env.CLOUDFLARE_ACCOUNT_ID = "acct";
+    stubGithub(["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"]);
+    expect(await ensurePreviewCloudflareSecrets("biblegamesproject", "x")).toEqual([]);
+    expect(calls.filter((c) => c.method === "PUT")).toEqual([]);
   });
 });

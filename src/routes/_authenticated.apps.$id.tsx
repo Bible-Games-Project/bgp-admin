@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { AppForm, parseSteamAppId, type AppFormValues } from "@/components/AppForm";
 import {
   appStoreIds,
+  buildRepoOf,
   isOnAnyStore,
   isWebGame,
   playStoreUrl,
@@ -127,8 +128,11 @@ function AppDetailPage() {
   const revenueKey = revenueKeyOf(storeIds);
   // Testers needs the game on a store; a link to it for one that isn't opens General.
   const hasTesters = Boolean(storeIds.ios || storeIds.android);
-  // The console itself is built with Claude Code, not from its own chat.
-  const buildable = !external && !isSelfRepo(app.github_owner, app.github_repo);
+  // The Build chat edits a web game's repo, or the project of an RPG Maker game (which
+  // the console still doesn't build). The console itself is built with Claude Code, not
+  // from its own chat.
+  const buildRepo = buildRepoOf(app);
+  const buildable = Boolean(buildRepo) && !isSelfRepo(buildRepo!.owner, buildRepo!.repo);
   const activeTab: Tab =
     tab && (!external || EXTERNAL_TABS.includes(tab)) && (tab !== "testers" || hasTesters)
       ? tab

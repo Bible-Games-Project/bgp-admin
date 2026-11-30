@@ -12,7 +12,8 @@ import {
 } from "@/lib/github.functions";
 import { PREVIEW_DISABLED_STEP } from "@/lib/capacitor.functions";
 import { failureExcerpt } from "@/lib/deploy-failure";
-import { isWebGame, NOT_A_WEB_GAME_MESSAGE } from "@/lib/app-kind";
+import { ensurePreviewCloudflareSecrets } from "@/lib/repo-secrets.server";
+import { buildRepoOf, NOT_A_WEB_GAME_MESSAGE } from "@/lib/app-kind";
 import { isSelfRepo } from "@/lib/self-repo";
 import { keepRunnerWatching, weeklyBudgetNow } from "@/lib/agent.server";
 import { ASSISTANT_NAME } from "@/lib/assistant";
@@ -513,15 +514,29 @@ export type BuildTurn = {
   attachments: BuildAttachment[];
 };
 
+/**
+ * The game a Build chat page is about, with github_owner/github_repo set to the repo the
+ * chat works in: the game's own for a web game, its project's for an RPG Maker game
+ * (app-kind.ts buildRepoOf), so everything below acts on that repo. engine says which.
+ */
 async function loadBuildApp(supabase: any, appId: string) {
-  const { data: app, error } = await supabase
+  const { data: row, error } = await supabase
     .from("apps")
-    .select("id, name, icon_data_url, github_owner, github_repo, default_ref")
+    .select(
+      "id, name, icon_data_url, github_owner, github_repo, default_ref, source_owner, source_repo, engine",
+    )
     .eq("id", appId)
     .maybeSingle();
   if (error) throw new Error(error.message);
-  if (!app) throw new Error("App not found");
-  const blocked = !isWebGame(app)
+  if (!row) throw new Error("App not found");
+  const repo = buildRepoOf(row);
+  const app = {
+    ...row,
+    github_owner: repo?.owner ?? row.github_owner,
+    github_repo: repo?.repo ?? row.github_repo,
+    engine: repo?.engine ?? null,
+  };
+  const blocked = !repo
     ? NOT_A_WEB_GAME_MESSAGE
     : isSelfRepo(app.github_owner, app.github_repo)
       ? "This is the console itself. It's built with Claude Code, not from its own chat."
@@ -633,6 +648,7 @@ export const getBuildChat = createServerFn({ method: "GET" })
         icon: app.icon_data_url as string | null,
         repo: app.github_repo ? `${app.github_owner}/${app.github_repo}` : null,
         branch: (app.default_ref as string) || "main",
+        engine: app.engine,
       },
       blocked,
       chatId: (chat?.id as string | undefined) ?? null,
@@ -1022,11 +1038,15 @@ export const turnOnBuildPreview = createServerFn({ method: "POST" })
       `https://api.github.com/repos/${app.github_owner}/${app.github_repo}/contents/${PREVIEW_WORKFLOW_PATH}?ref=${encodeURIComponent(branch)}`,
       { headers: githubHeaders() },
     );
+    // A repo the console didn't create (an RPG Maker project) may lack the secrets the
+    // workflow deploys with; set them first, or its first build fails.
+    if (app.engine) await ensurePreviewCloudflareSecrets(app.github_owner, app.github_repo);
     if (existing.ok) return { sha: null };
     const { sha } = await commitPreviewWorkflow({
       owner: app.github_owner,
       repo: app.github_repo,
       branch,
+      engine: app.engine,
     });
     return { sha: sha ?? null };
   });
