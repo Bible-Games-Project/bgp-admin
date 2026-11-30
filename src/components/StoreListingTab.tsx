@@ -3,8 +3,10 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { AppStoreListingPanel } from "@/components/AppStoreListingPanel";
 import { PlayListingPanel } from "@/components/PlayListingPanel";
 import { SteamListingPanel } from "@/components/SteamListingPanel";
+import { SteamUploadPanel } from "@/components/SteamUploadPanel";
 import { Notice } from "@/components/StoreListingParts";
 import type { AppStoreIds } from "@/lib/app-kind";
+import { steamBuildFor } from "@/lib/steam-build";
 
 type StoreKey = "ios" | "play" | "steam";
 
@@ -31,9 +33,9 @@ export function StoreListingTab({
       <div>
         <h2 className="text-xl font-semibold mb-1">Store Listing</h2>
         <p className="text-sm text-muted-foreground">
-          What players see on each store — name, description, languages and screenshots — read
-          live from it. App Store and Google Play edits are saved straight back; a Steam page can
-          only be changed on Steamworks, which the Steam view links to.
+          What players see on each store — name, description, languages and screenshots — read live
+          from it. App Store and Google Play edits are saved straight back; a Steam page can only be
+          changed on Steamworks, which the Steam view links to.
         </p>
       </div>
 
@@ -77,7 +79,8 @@ export function StoreListingTab({
             </div>
           )}
           {storeIds.steam && (
-            <div hidden={store !== "steam"}>
+            <div hidden={store !== "steam"} className="space-y-6">
+              {steamBuildFor(storeIds.steam) && <SteamUploadPanel appId={appId} />}
               <SteamListingPanel appId={appId} />
             </div>
           )}

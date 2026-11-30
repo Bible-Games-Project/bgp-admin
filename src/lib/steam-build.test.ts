@@ -1,0 +1,190 @@
+import { describe, expect, test } from "bun:test";
+import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { RPGMAKER_CHECK_SCRIPT } from "@/lib/rpgmaker-check";
+import {
+  NWJS,
+  STEAM_FAILURES,
+  STEAM_SECRETS,
+  buildSteamUploadWorkflowYaml,
+  normalizeSteamCode,
+  readOnlyZipEntry,
+  steamBuildFor,
+  steamUploadState,
+  type SteamRun,
+} from "@/lib/steam-build";
+
+const djg = steamBuildFor(2138140)!;
+
+const run = (over: Partial<SteamRun> = {}): SteamRun => ({
+  id: 1,
+  title: "Upload to Steam (beta)",
+  status: "completed",
+  conclusion: "success",
+  createdAt: "2026-11-30T19:00:00Z",
+  url: "https://github.com/x/y/actions/runs/1",
+  ...over,
+});
+
+const connected = new Set([
+  STEAM_SECRETS.username,
+  STEAM_SECRETS.session,
+  STEAM_SECRETS.sessionKey,
+]);
+const firstLogin = new Set([
+  STEAM_SECRETS.username,
+  STEAM_SECRETS.password,
+  STEAM_SECRETS.sessionKey,
+]);
+
+describe("which games", () => {
+  test("only Didactic Jesus Game, built from the Android app's repo", () => {
+    expect(djg.repo).toBe("didactic-jesus-game-android");
+    expect(steamBuildFor(2298350)).toBeNull(); // The Lost Sheep: Unity
+    expect(steamBuildFor(null)).toBeNull();
+  });
+});
+
+describe("workflow", () => {
+  const yaml = buildSteamUploadWorkflowYaml(djg, RPGMAKER_CHECK_SCRIPT);
+
+  test("uses the depots and launch names Steam has for the game", () => {
+    expect(yaml).toContain('"AppID" "2138140"');
+    expect(yaml).toContain('"2138141" { "FileMapping" { "LocalPath" "windows/*"');
+    expect(yaml).toContain('"2138142" { "FileMapping" { "LocalPath" "mac/*"');
+    expect(yaml).toContain("out/windows/DidacticJesusGame.exe");
+    expect(yaml).toContain('app="out/mac/Game.app"');
+  });
+
+  test("downloads a pinned NW.js and checks it", () => {
+    expect(yaml).toContain(`https://dl.nwjs.io/v${NWJS.version}/nwjs-v${NWJS.version}-$target.zip`);
+    expect(yaml).toContain(`${NWJS.sha256["win-x64"]}  nwjs-win-x64.zip`);
+    expect(yaml).toContain(`${NWJS.sha256["osx-x64"]}  nwjs-osx-x64.zip`);
+  });
+
+  test("never sets the default branch live and keeps NW.js's manifest name", () => {
+    expect(yaml).toContain('case "$INPUT_BRANCH" in ""|default|public)');
+    expect(yaml).toContain('p.name = "rmmz-game"');
+  });
+
+  test("reads every Steam secret and reports failures with the titles the console reads", () => {
+    for (const name of Object.values(STEAM_SECRETS)) expect(yaml).toContain(`secrets.${name}`);
+    for (const title of Object.values(STEAM_FAILURES)) expect(yaml).toContain(`title=${title}::`);
+  });
+
+  test("GitHub expressions only where GitHub should expand them", () => {
+    const expressions = yaml.match(/\$\{\{[^}]*\}\}/g) ?? [];
+    for (const e of expressions)
+      expect(e).toMatch(/inputs\.|secrets\.|steps\.|runner\.temp|needs\./);
+  });
+});
+
+describe("panel state", () => {
+  test("no account", () => {
+    expect(steamUploadState({ secrets: new Set(), runs: [], annotations: [] }).kind).toBe(
+      "not-connected",
+    );
+  });
+
+  test("a run going", () => {
+    const s = steamUploadState({
+      secrets: firstLogin,
+      runs: [run({ title: "Sign in to Steam", status: "in_progress", conclusion: null })],
+      annotations: [],
+    });
+    expect(s).toMatchObject({ kind: "running", login: true });
+  });
+
+  test("Steam emailed a code, or refused it", () => {
+    const failed = run({ title: "Sign in to Steam", conclusion: "failure" });
+    expect(
+      steamUploadState({
+        secrets: firstLogin,
+        runs: [failed],
+        annotations: [{ title: STEAM_FAILURES.code, message: "…", level: "failure" }],
+      }),
+    ).toMatchObject({ kind: "needs-code", badCode: false });
+    expect(
+      steamUploadState({
+        secrets: firstLogin,
+        runs: [failed],
+        annotations: [{ title: STEAM_FAILURES.badCode, message: "…", level: "failure" }],
+      }),
+    ).toMatchObject({ kind: "needs-code", badCode: true });
+  });
+
+  test("wrong password, or the session ran out", () => {
+    const s = steamUploadState({
+      secrets: connected,
+      runs: [run({ conclusion: "failure" })],
+      annotations: [
+        { title: STEAM_FAILURES.signIn, message: "Steam asks to sign in again", level: "failure" },
+      ],
+    });
+    expect(s).toMatchObject({ kind: "needs-password", reason: "Steam asks to sign in again" });
+  });
+
+  test("ready, with the last upload's build", () => {
+    const s = steamUploadState({
+      secrets: connected,
+      runs: [run({ id: 3 }), run({ id: 2, title: "Sign in to Steam" })],
+      annotations: [
+        {
+          title: "steam-build",
+          message: "BuildID 20999001 is live on the beta branch.",
+          level: "notice",
+        },
+      ],
+    });
+    expect(s).toMatchObject({ kind: "ready", lastBuildId: "20999001", lastError: null });
+  });
+
+  test("a failed build says why, even without a Steam title", () => {
+    const s = steamUploadState({
+      secrets: connected,
+      runs: [run({ conclusion: "failure" })],
+      annotations: [{ title: "", message: "data/Map003.json is not valid JSON", level: "failure" }],
+    });
+    expect(s).toMatchObject({ kind: "ready", lastError: "data/Map003.json is not valid JSON" });
+  });
+
+  test("signed in, nothing uploaded yet", () => {
+    const s = steamUploadState({
+      secrets: connected,
+      runs: [run({ title: "Sign in to Steam" })],
+      annotations: [],
+    });
+    expect(s).toMatchObject({ kind: "ready", last: null });
+  });
+});
+
+describe("session artifact", () => {
+  const dir = mkdtempSync(join(tmpdir(), "steam-zip-"));
+  writeFileSync(join(dir, "session.enc"), "U2FsdGVkX1+abc==".repeat(40));
+
+  for (const [label, flag] of [
+    ["stored", "-0"],
+    ["deflated", "-9"],
+  ] as const) {
+    test(`reads a ${label} zip`, async () => {
+      const zipPath = join(dir, `${label}.zip`);
+      const r = Bun.spawnSync(["zip", "-q", "-j", flag, zipPath, join(dir, "session.enc")]);
+      expect(r.exitCode).toBe(0);
+      const entry = await readOnlyZipEntry(new Uint8Array(readFileSync(zipPath)));
+      expect(entry.name).toBe("session.enc");
+      expect(new TextDecoder().decode(entry.data)).toBe("U2FsdGVkX1+abc==".repeat(40));
+    });
+  }
+
+  test("refuses what isn't a zip", async () => {
+    await expect(
+      readOnlyZipEntry(new TextEncoder().encode("not a zip at all, just some text here")),
+    ).rejects.toThrow();
+  });
+});
+
+test("Steam Guard codes", () => {
+  expect(normalizeSteamCode(" 4f7kd ")).toBe("4F7KD");
+  expect(normalizeSteamCode("4F7")).toBeNull();
+});
