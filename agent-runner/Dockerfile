@@ -19,6 +19,22 @@ RUN p=$([ "$TARGETARCH" = arm64 ] && echo arm64 || echo x64) \
  && ln -s /usr/local/lib/node_modules/@anthropic-ai/claude-code-linux-${p}/claude /usr/local/bin/claude \
  && claude --version \
  && rm -rf /root/.npm
+# A browser, so Claude can play the game and look at it itself (play.mjs, the `play`
+# command): Debian's Chromium (kept up to date by Debian's security updates, for arm64 and
+# x64), the fonts pages fall back to, and Playwright to drive it. No browser download:
+# playwright-core uses this Chromium.
+ARG PLAYWRIGHT_CORE_VERSION=1.65.1
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends chromium fonts-liberation fonts-dejavu-core fonts-noto-color-emoji \
+ && rm -rf /var/lib/apt/lists/* \
+ && chromium --version
+RUN mkdir -p /opt/bgp-agent \
+ && cd /opt/bgp-agent \
+ && npm install --no-save --ignore-scripts --no-audit --no-fund "playwright-core@${PLAYWRIGHT_CORE_VERSION}" \
+ && rm -rf /root/.npm
+ENV CHROMIUM_PATH=/usr/bin/chromium
+COPY play.mjs /opt/bgp-agent/play.mjs
+RUN chmod 755 /opt/bgp-agent/play.mjs && ln -s /opt/bgp-agent/play.mjs /usr/local/bin/play
 COPY egress.mjs /opt/bgp-agent/egress.mjs
 # The console's tools for Ruben, started by Claude Code inside the container
 COPY console-mcp.mjs /opt/bgp-agent/console-mcp.mjs

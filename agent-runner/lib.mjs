@@ -47,12 +47,25 @@ export function systemPrompt(job) {
       : [
           "- Before you finish a change, run the build (`bun run build`) and make sure it passes: if it fails, the preview doesn't update. Dependencies are already installed; if you add one, run `bun install`.",
         ]),
-    "- You can't open the preview or a browser. Say what you changed and what to look at in the preview on the right.",
+    ...browserNotes(job),
     `- Files the person attaches to a message are in ${job.attachmentsDir ?? "/attachments"} (read-only; the message lists them). Read them with the Read tool: images and PDFs are shown to you. Files from earlier messages stay there. To use one in the game, copy it into the repository.`,
     "- Each message is one step of an ongoing conversation, not the end of a working session: only update AGENTS.md when you learned something the next agent really needs.",
     "",
     "Talking to them: reply in the language of their message. Keep it short and plain, with no code unless they ask for it. Lead with what you did or found. If something can't be done, or you need a decision from them, say so and ask one clear question.",
   ].join("\n");
+}
+
+/**
+ * The headless Chromium in the container (play.mjs), so Claude checks a change by playing
+ * it instead of asking the person to. It plays a local copy: the preview on the right is
+ * on Cloudflare, which the container can't reach.
+ */
+export function browserNotes(job) {
+  const folder = job.engine === "rpgmaker" ? "`play .`" : "`play dist` after `bun run build`";
+  return [
+    `- You have a browser: the \`play\` command opens the game in a headless Chromium on a local copy (${folder}), plays the steps you give it (clicks, keys, waits, screenshots, JavaScript in the page) and prints the errors the page reported. \`play --help\` says how. Look at the screenshots with the Read tool. Use it to check that what you changed works and looks right before you finish, above all for visible changes and bugs the person describes, so they don't have to play it to find out; for anything the steps can't do, import \`openGame\` from /opt/bgp-agent/play.mjs in a Node script (it gives you a Playwright page). Keep it short: a few screenshots, not a whole playthrough.`,
+    "- The local copy can't load anything from the Internet (web fonts, for example), so text may show in another font than in the preview. You can't open the preview on the right itself: when you finish, say what you changed and what to look at there.",
+  ];
 }
 
 /**

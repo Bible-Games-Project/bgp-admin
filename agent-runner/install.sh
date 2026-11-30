@@ -16,7 +16,7 @@ id bgp-agent >/dev/null 2>&1 ||
 usermod -aG docker bgp-agent
 
 install -d -o root -g root -m 755 /opt/bgp-agent
-install -o root -g root -m 644 "$here"/runner.mjs "$here"/lib.mjs "$here"/egress.mjs "$here"/console-mcp.mjs "$here"/Dockerfile /opt/bgp-agent/
+install -o root -g root -m 644 "$here"/runner.mjs "$here"/lib.mjs "$here"/egress.mjs "$here"/console-mcp.mjs "$here"/play.mjs "$here"/Dockerfile /opt/bgp-agent/
 install -d -o bgp-agent -g bgp-agent -m 700 /var/lib/bgp-agent
 # The sites allowed in Settings → Claude, which the service writes for the proxy to read
 # (egress/turns/<container>, one file per Build chat message)

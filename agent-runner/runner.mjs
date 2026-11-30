@@ -35,7 +35,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import * as lib from "./lib.mjs";
 
-const VERSION = "9";
+const VERSION = "10";
 const env = process.env;
 const CONFIG = {
   console: (env.CONSOLE_URL ?? "https://bgp-admin-preview.biblegamesproject.workers.dev").replace(
@@ -51,7 +51,9 @@ const CONFIG = {
   image: env.AGENT_IMAGE ?? "bgp-agent:latest",
   network: env.AGENT_NETWORK ?? "bgp-agent-internal",
   proxy: env.AGENT_PROXY ?? "http://bgp-agent-egress:3128",
-  memory: env.AGENT_MEMORY ?? "1200m",
+  // Claude, a build and the headless Chromium of `play` together: the browser alone takes
+  // 0.7–1 GB on an RPG Maker game (it crashed at 700 MB with Didactic Jesus Game)
+  memory: env.AGENT_MEMORY ?? "2500m",
   cpus: env.AGENT_CPUS ?? "2",
   // How many messages may run at once (different games; one game's go one after another).
   // Another only starts when the machine has room for it besides the running ones at their

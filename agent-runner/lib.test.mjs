@@ -284,6 +284,13 @@ test("systemPrompt tells Claude an RPG Maker game has nothing to build", () => {
   expect(rpg).not.toContain("run the build (`bun run build`)");
 });
 
+test("systemPrompt tells Claude it has a browser to play the game with", () => {
+  const web = systemPrompt(job);
+  expect(web).toContain("`play dist` after `bun run build`");
+  expect(web).not.toContain("You can't open the preview or a browser");
+  expect(systemPrompt({ ...job, engine: "rpgmaker" })).toContain("`play .`");
+});
+
 describe("attachments", () => {
   test("the message lists the files where Claude finds them", () => {
     const files = [

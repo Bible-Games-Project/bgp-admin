@@ -109,6 +109,32 @@ crossed it, like Stop: the commits it had made are pushed, the rest waits until 
 reports come in whole percents, and anything else using the account during a turn counts, so the
 share is approximate by a percent or two.
 
+### The browser
+
+Claude can play the game itself before it says it's done, so the person doesn't have to try every change
+(Joan asked for it on 2026-11-30, Trello FOOI85i4). The container has Debian's Chromium, headless, and
+`playwright-core` to drive it, and the command `play` (`play.mjs`):
+
+    play dist --size 390x844 --step "click text=Play" --step "wait 1000" --step "shot level-1"
+    play . --step "press Enter" --step "wait 4000" --step 'eval $gameMap.mapId()'
+
+It serves the folder on a local port (the build's `dist/` for a web game, the project itself for RPG
+Maker), opens it, plays the steps, saves screenshots to `/tmp/play` (Claude looks at them with Read) and
+prints what the page reported: console errors and warnings, uncaught errors, files that failed to load.
+For anything else, a script of Claude's imports `openGame` from `/opt/bgp-agent/play.mjs` and gets a
+Playwright page. The instructions Claude gets say so (`browserNotes` in `lib.mjs`).
+
+- It plays a **local copy**, not the preview on the right: the container can't reach Cloudflare. Nothing
+  from the Internet loads in it (`--no-proxy-server`), so web fonts fall back to the system's.
+- WebGL works with SwiftShader (software), so PixiJS and RPG Maker draw as in a real browser, slower.
+- Keys are held for 100 ms: games read the keyboard once a frame and miss a key that goes down and up in
+  between.
+- Chromium runs with `--no-sandbox`: its own sandbox needs privileges the container doesn't have
+  (`--cap-drop ALL`, `no-new-privileges`), and the container is the sandbox.
+- Didactic Jesus Game (RPG Maker, 126 MB) takes 0.7–1 GB in the browser: it crashed with 700 MB. That's
+  why a message has 2.5 GB.
+- It makes the image about 1 GB bigger (2.2 GB on arm64).
+
 ## What Claude can and can't do
 
 - **It can only reach the Claude API, the npm registry, the console and the sites allowed in Settings →
@@ -162,7 +188,7 @@ share is approximate by a percent or two.
   whether it can take another (`freeSlots`). Messages running together measure the weekly share from the
   earliest of their starts, so together they stop at the share, and the console counts what they used
   together once (`windowSpent`).
-- **1.2 GB of memory per message** (`AGENT_MEMORY`) and no swap. A message has no time or step
+- **2.5 GB of memory per message** (`AGENT_MEMORY`) and no swap: Claude, a build and the browser (`play`) together. Until 2026-11-30, before the browser, it was 1.2 GB. A message has no time or step
   limit: it runs until Claude finishes, someone presses Stop, or the account's usage (or the chat's weekly
   share of it) runs out. `TURN_MINUTES` and `MAX_TURNS` bring a cap back if one is ever wanted.
 - **It gives way to the machine's other services.** The machine (the `agentes` VM, 16 GB) also runs cpl-agent.
@@ -172,8 +198,8 @@ share is approximate by a percent or two.
     the queue and its chat says what it waits for. On the home server that's one message at a time, now and
     then two; a VPS with 8 GB runs three;
   - the first message only starts when the machine has as much memory free as the turn may use (`AGENT_MIN_FREE_MB`,
-    1200 by default). If it doesn't, the chat says to try again in a few minutes;
-  - a turn that needs more than its 1.2 GB is stopped on its own, and the chat says it ran out of memory;
+    the same 2500 by default). If it doesn't, the chat says to try again in a few minutes;
+  - a turn that needs more than its 2.5 GB is stopped on its own, and the chat says it ran out of memory;
   - if the machine runs out of memory anyway (because of something else), the kernel kills Claude's container and
     this service first (`--oom-score-adj 1000`, `OOMScoreAdjust=1000`). The service is capped at 512 MB.
 
@@ -213,7 +239,7 @@ Two ways; the first is the default.
   is wider than a deploy key's: every repo it was given.
 
 Optional settings: `AGENT_NAME` (how Settings → Claude names it, the hostname by default), `AGENT_MEMORY`
-(`1200m`), `AGENT_MIN_FREE_MB` (`1200`), `AGENT_PARALLEL` (`3`), `AGENT_CPUS` (`2`), `TURN_MINUTES` (`0`, no limit), `MAX_TURNS` (`0`, no limit) and
+(`2500m`), `AGENT_MIN_FREE_MB` (`2500`), `AGENT_PARALLEL` (`3`), `AGENT_CPUS` (`2`), `TURN_MINUTES` (`0`, no limit), `MAX_TURNS` (`0`, no limit) and
 `AGENT_COMPACT_WINDOW` (`200k`, see below).
 
 ### Long chats
