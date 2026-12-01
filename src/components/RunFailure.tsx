@@ -64,7 +64,7 @@ function JobFailure({ job }: { job: FailedJob }) {
         {text}
       </div>
       <p className="text-sm">{job.verdict.summary}</p>
-      <p className="text-sm text-muted-foreground">{job.verdict.todo}</p>
+      <p className="text-sm text-muted-foreground whitespace-pre-line">{job.verdict.todo}</p>
       <div className="text-xs text-muted-foreground font-mono break-words">
         Failed at: {job.job}
         {job.step ? ` → ${job.step}` : ""}

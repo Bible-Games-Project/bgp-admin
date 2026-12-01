@@ -186,6 +186,14 @@ const RULES: Rule[] = [
     ),
   },
   {
+    test: /appPrices|missing required pricing/i,
+    verdict: you(
+      ASC,
+      "The game has no price in App Store Connect yet.",
+      "In App Store Connect open the game → Pricing and Availability («Precios y disponibilidad»), choose the price (Free, «Gratis», for a free game) and the countries, and save. Then deploy again.",
+    ),
+  },
+  {
     test: /agreement|\bPLA\b/i,
     verdict: you(
       ASC,
@@ -269,6 +277,16 @@ const RULES: Rule[] = [
 
   // Deploying again is enough.
   {
+    test: /not acquired by Runner|was not acquired/i,
+    verdict: {
+      owner: "retry",
+      where: null,
+      summary:
+        "GitHub had no free machine for this job, so it never started (it happens with the Macs that build iOS when GitHub is busy). The other platform's job isn't affected.",
+      todo: "Deploy again, only for this platform. If it happens three times in a row, look at githubstatus.com; if GitHub is fine, tell the developer.",
+    },
+  },
+  {
     test: /This Edit has been deleted|edit has expired/i,
     verdict: {
       owner: "retry",
@@ -329,6 +347,44 @@ const UNKNOWN: FailureVerdict = {
   todo: "Copy the error below into an AI chat and ask what it means. If the fix is something to fill in or accept in App Store Connect or Google Play Console, it's yours; if it means changing code, send it to the developer.",
 };
 
+/** "…and save. Then deploy again." → "…and save.": the list says it once, at the end. */
+const withoutDeployAgain = (todo: string) =>
+  todo
+    .replace(/\s*Save, then deploy again\.$/, " Save.")
+    .replace(/\s*Then deploy again\.$/, "")
+    .replace(/, then deploy again\.$/, ".");
+
+/**
+ * Apple refuses a review with every missing field at once, one "•" line each. Each one
+ * the person deploying has to fill in, together, so fixing the first doesn't just lead
+ * to the next failed deploy. Null when there are fewer than two.
+ */
+function appStoreConnectGaps(errorLines: string): FailureVerdict | null {
+  const found: FailureVerdict[] = [];
+  for (const line of errorLines.split("\n").filter((l) => l.trim().startsWith("•"))) {
+    const rule = RULES.find((r) => r.verdict.where === ASC && r.test.test(line));
+    if (rule && !found.includes(rule.verdict)) found.push(rule.verdict);
+  }
+  if (found.length < 2) return null;
+  const languages = [
+    ...new Set(
+      [...errorLines.matchAll(/language ([A-Za-z]{2,3}(?:-[A-Za-z]+)?)/g)].map((m) => m[1]),
+    ),
+  ];
+  const steps = found.map((v, i) => {
+    let step = `${i + 1}. ${withoutDeployAgain(v.todo)}`;
+    if (/description, keywords/.test(v.todo) && languages.length) {
+      step += ` Missing in: ${languages.join(", ")}.`;
+    }
+    return step;
+  });
+  return you(
+    ASC,
+    `App Store Connect is missing ${found.length} things Apple needs before it reviews the game.`,
+    `${steps.join("\n")}\nWhen all of them are done, deploy again.`,
+  );
+}
+
 /** Who has to fix a failed job, and how. */
 export function explainFailure(input: {
   step: string | null;
@@ -341,6 +397,8 @@ export function explainFailure(input: {
     .split("\n")
     .filter((l) => /error|❌|•|failed|refused|denied|invalid/i.test(l))
     .join("\n");
+  const missing = appStoreConnectGaps(errorLines);
+  if (missing) return missing;
   const rule =
     RULES.find((r) => r.test.test(errorLines)) ?? RULES.find((r) => r.test.test(input.error));
   if (rule) return rule.verdict;

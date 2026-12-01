@@ -270,7 +270,9 @@ export const getRunFailure = createServerFn({ method: "POST" })
       );
     }
     const jobs: any[] = (await jobsRes.json()).jobs ?? [];
-    const failed = jobs.filter((j) => ["failure", "timed_out"].includes(j.conclusion));
+    // A job GitHub never found a machine for ends "cancelled", not "failure": without it
+    // here a run whose iOS job never started looked like a run GitHub didn't start at all.
+    const failed = jobs.filter((j) => ["failure", "timed_out", "cancelled"].includes(j.conclusion));
 
     const result: FailedJob[] = [];
     // Two at most: a deploy has an iOS and an Android job.

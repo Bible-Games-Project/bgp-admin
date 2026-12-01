@@ -125,6 +125,46 @@ describe("explainFailure", () => {
     );
   });
 
+  test("every field App Store Connect is missing comes in one list", () => {
+    // Bibledoo's first production deploy, run 46677488793 (2026-12-01).
+    const v = explain(
+      [
+        "Error: App Store submission failed: POST /v1/reviewSubmissionItems -> 409:",
+        "appStoreVersions with id '0561d30d' is not in valid state. — This resource cannot be reviewed, please check associated errors to see why.",
+        "  • language es-ES: The provided entity is missing a required attribute — You must provide a value for the attribute 'description' with this request",
+        "  • language es-ES: The provided entity is missing a required attribute — You must provide a value for the attribute 'keywords' with this request",
+        "  • /v1/appDataUsages/: Answers to what data your app collects and how it's used are needed. — You must have published answers to your app's data usages.",
+        "  • /v2/appPrices/: App is missing required pricing. — App is not eligible for submission until pricing has been set.",
+        "  • /v1/appInfoLocalizations/a3eddfb0: The provided entity is missing a required attribute — You must provide a value for the attribute 'privacyPolicyUrl' with this request",
+      ].join("\n"),
+    );
+    expect(v).toMatchObject({ owner: "you", where: "App Store Connect" });
+    expect(v.summary).toContain("4 things");
+    expect(v.todo).toContain("Missing in: es-ES.");
+    expect(v.todo).toContain("App Privacy");
+    expect(v.todo).toContain("Precios y disponibilidad");
+    expect(v.todo).toContain("Privacy Policy URL");
+    expect(v.todo).not.toContain("..");
+    expect(v.todo.match(/deploy again/gi)).toHaveLength(1);
+  });
+
+  test("a missing price alone is yours", () => {
+    expect(explain("  • /v2/appPrices/: App is missing required pricing.").summary).toContain(
+      "no price",
+    );
+  });
+
+  test("a job GitHub found no machine for only needs another try", () => {
+    const v = explainFailure({
+      step: null,
+      error: "The job was not acquired by Runner of type hosted even after multiple attempts",
+      conclusion: "cancelled",
+    });
+    expect(v.owner).toBe("retry");
+    expect(v.summary).toContain("no free machine");
+    expect(v.todo).toContain("only for this platform");
+  });
+
   test("anything else says to ask an AI chat", () => {
     const v = explain("Error: Something new went wrong.", "Mystery step");
     expect(v.owner).toBe("unknown");
