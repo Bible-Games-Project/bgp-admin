@@ -99,4 +99,14 @@ describe("runTarget", () => {
       ]),
     ).toEqual({ target: "aab", platforms: ["Android"] });
   });
+
+  test("a production run whose Android release Google Play only took as a draft", () => {
+    const android = (draftStep: string) =>
+      job("android / Build & Deploy Android (production)", "success", [
+        step("Upload to Google Play Console", "success"),
+        step("Saved as a draft on Google Play", draftStep),
+      ]);
+    expect(runTarget("workflow_dispatch", [plan, android("success")]).playDraft).toBe(true);
+    expect(runTarget("workflow_dispatch", [plan, android("skipped")]).playDraft).toBeUndefined();
+  });
 });

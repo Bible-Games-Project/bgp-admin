@@ -327,6 +327,8 @@ jobs:
       - name: Upload to Google Play Console
         id: play_upload
         if: inputs.skip-upload == false
+        # The next step decides whether a failure here is final.
+        continue-on-error: true
         uses: r0adkll/upload-google-play@v1
         with:
           serviceAccountJson: ${{ steps.decode_service_account.outputs.json-file }}
@@ -335,6 +337,128 @@ jobs:
           track: ${{ inputs.play-track }}
           status: completed
           whatsNewDirectory: ${{ steps.whatsnew.outputs.whats-new-dir }}
+
+      # A game never published on Google Play is a "draft app": Play refuses a finished
+      # production release for it, and only says so when the release is committed. The
+      # upload action doesn't pass its error on, so this tries the same release once more
+      # and, on exactly that answer, saves it as a draft to be sent for review by hand.
+      # Any other error fails the job as before.
+      - name: Retry the upload, as a draft if the game isn't published yet
+        id: play_retry
+        if: inputs.skip-upload == false && steps.play_upload.outcome == 'failure'
+        env:
+          PACKAGE_NAME: ${{ inputs.package-name }}
+          PLAY_TRACK: ${{ inputs.play-track }}
+          SERVICE_ACCOUNT_FILE: ${{ steps.decode_service_account.outputs.json-file }}
+          WHATS_NEW_DIR: ${{ steps.whatsnew.outputs.whats-new-dir }}
+          AAB: android/app/build/outputs/bundle/release/app-release.aab
+        run: |
+          cat > "$RUNNER_TEMP/play-retry.cjs" <<'EOF'
+          const fs = require('fs');
+          const crypto = require('crypto');
+          const { PACKAGE_NAME, PLAY_TRACK, SERVICE_ACCOUNT_FILE, WHATS_NEW_DIR, AAB } = process.env;
+          const host = process.env.PLAY_API || 'https://androidpublisher.googleapis.com';
+          const app = `androidpublisher/v3/applications/${PACKAGE_NAME}`;
+          const DRAFT_ONLY = /status draft may be created on draft app/i;
+
+          async function token() {
+            const sa = JSON.parse(fs.readFileSync(SERVICE_ACCOUNT_FILE, 'utf8'));
+            const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+            const now = Math.floor(Date.now() / 1000);
+            const unsigned = `${b64({ alg: 'RS256', typ: 'JWT' })}.${b64({
+              iss: sa.client_email,
+              scope: 'https://www.googleapis.com/auth/androidpublisher',
+              aud: sa.token_uri,
+              iat: now,
+              exp: now + 3600,
+            })}`;
+            const signature = crypto.sign('RSA-SHA256', Buffer.from(unsigned), sa.private_key);
+            const res = await fetch(sa.token_uri, {
+              method: 'POST',
+              body: new URLSearchParams({
+                grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+                assertion: `${unsigned}.${signature.toString('base64url')}`,
+              }),
+            });
+            const json = await res.json();
+            if (!json.access_token) throw new Error(`Google sign-in failed: ${json.error_description || res.status}`);
+            return json.access_token;
+          }
+
+          async function call(auth, method, path, body, type = 'application/json') {
+            const res = await fetch(`${host}/${path}`, {
+              method,
+              headers: { authorization: `Bearer ${auth}`, 'content-type': type },
+              body,
+            });
+            const text = await res.text();
+            let json = {};
+            try { json = JSON.parse(text); } catch {}
+            if (!res.ok) throw new Error(json.error?.message || `Google Play answered ${res.status}`);
+            return json;
+          }
+
+          const releaseNotes = fs
+            .readdirSync(WHATS_NEW_DIR)
+            .filter((f) => f.startsWith('whatsnew-'))
+            .map((f) => ({
+              language: f.slice('whatsnew-'.length),
+              text: fs.readFileSync(`${WHATS_NEW_DIR}/${f}`, 'utf8'),
+            }));
+
+          async function release(auth, status) {
+            console.log(`Uploading to '${PLAY_TRACK}' with status ${status}`);
+            const edit = await call(auth, 'POST', `${app}/edits`, '{}');
+            const bundle = await call(
+              auth,
+              'POST',
+              `upload/${app}/edits/${edit.id}/bundles?uploadType=media`,
+              fs.readFileSync(AAB),
+              'application/octet-stream',
+            );
+            const releases = [{ status, versionCodes: [String(bundle.versionCode)], releaseNotes }];
+            await call(
+              auth,
+              'PUT',
+              `${app}/edits/${edit.id}/tracks/${PLAY_TRACK}`,
+              JSON.stringify({ track: PLAY_TRACK, releases }),
+            );
+            await call(auth, 'POST', `${app}/edits/${edit.id}:commit`);
+          }
+
+          (async () => {
+            const auth = await token();
+            try {
+              await release(auth, 'completed');
+              console.log('This time Google Play accepted the release.');
+            } catch (e) {
+              if (!DRAFT_ONLY.test(e.message)) throw e;
+              await release(auth, 'draft');
+              fs.appendFileSync(process.env.GITHUB_OUTPUT, 'draft=true\n');
+              console.log('::warning::Saved as a draft: this game has never been published on Google Play. In Play Console finish the tasks on its Dashboard, then open the release and send it for review.');
+            }
+          })().catch((e) => {
+            console.log(`::error::${e.message}`);
+            process.exit(1);
+          });
+          EOF
+          node "$RUNNER_TEMP/play-retry.cjs"
+
+      # The console's Recent runs looks for this step's name (src/lib/deploy-run-target.ts),
+      # and notify-telegram.yml for the artifact, to say the release still has to be sent.
+      - name: Saved as a draft on Google Play
+        if: steps.play_retry.outputs.draft == 'true'
+        run: echo "${{ inputs.package-name }}" > "$RUNNER_TEMP/play-store-draft.txt"
+
+      - name: Tell the Telegram message about the draft
+        if: steps.play_retry.outputs.draft == 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: play-store-draft
+          path: ${{ runner.temp }}/play-store-draft.txt
+          retention-days: 1
+          overwrite: true
 
       # "The caller does not have permission" from the commit is the service account
       # missing one checkbox, and the raw message says nothing about which.

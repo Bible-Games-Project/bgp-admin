@@ -901,12 +901,19 @@ function RunTargetLabel({
   if (!info?.target) return null;
   const stores = info.platforms.length > 0 ? ` · ${info.platforms.join(" + ")}` : "";
   return (
-    <span
-      className={`shrink-0 rounded border px-1.5 py-0.5 text-[11px] font-mono leading-none ${TARGET_TONE[info.target]}`}
-    >
-      {TARGET_LABEL[info.target]}
-      {stores}
-    </span>
+    <>
+      <span
+        className={`shrink-0 rounded border px-1.5 py-0.5 text-[11px] font-mono leading-none ${TARGET_TONE[info.target]}`}
+      >
+        {TARGET_LABEL[info.target]}
+        {stores}
+      </span>
+      {info.playDraft && (
+        <span className="text-[11px] text-foreground">
+          Android is a draft: send it for review in Play Console
+        </span>
+      )}
+    </>
   );
 }
 

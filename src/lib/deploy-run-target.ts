@@ -17,6 +17,8 @@ export type RunTargetInfo = {
   target: RunTarget | null;
   /** The stores this run built for, in the order iOS, Android. */
   platforms: ("iOS" | "Android")[];
+  /** Google Play only took a draft: someone still has to send it for review. */
+  playDraft?: boolean;
 };
 
 // The caller's job id ("ios", "android") comes first, then the reusable workflow's job name.
@@ -43,6 +45,9 @@ function iosTargetFromSteps(job: RunJob): RunTarget | null {
   return null; // the job hasn't reached them yet
 }
 
+/** The step deploy-android.yml runs only after Google Play took the release as a draft. */
+const PLAY_DRAFT_STEP = "Saved as a draft on Google Play";
+
 export function runTarget(event: string, jobs: RunJob[]): RunTargetInfo {
   const platforms: RunTargetInfo["platforms"] = [];
   const targets: RunTarget[] = [];
@@ -67,5 +72,8 @@ export function runTarget(event: string, jobs: RunJob[]): RunTargetInfo {
   // A push to deploy-app or a merged pull request never asks for production.
   if (!target && platforms.length > 0 && event !== "workflow_dispatch") target = "testing";
 
-  return { target, platforms };
+  const playDraft = jobs.some((job) =>
+    job.steps?.some((s) => s.name === PLAY_DRAFT_STEP && s.conclusion === "success"),
+  );
+  return playDraft ? { target, platforms, playDraft } : { target, platforms };
 }

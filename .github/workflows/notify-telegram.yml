@@ -64,6 +64,15 @@ jobs:
           console.log(`App name: ${name}`);
           EOF
 
+      # deploy-android.yml leaves this artifact when Google Play only took a draft. A pattern
+      # that matches nothing is not an error.
+      - name: Check whether Google Play only has a draft
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: play-store-draft
+          path: ${{ runner.temp }}/play-store-draft
+
       - name: Send Telegram notification
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -124,6 +133,8 @@ jobs:
             PLATFORMS_LINE="${PLATFORMS}"
           fi
 
+          PLAY_DRAFT="$(find "${RUNNER_TEMP}/play-store-draft" -type f 2>/dev/null || true)"
+
           # Pick a headline that matches what actually happened
           if [ "${PRODUCTION}" = "true" ]; then
             KIND="Production release"
@@ -132,6 +143,8 @@ jobs:
           fi
           if [ "${IOS_RESULT}" = "failure" ] || [ "${ANDROID_RESULT}" = "failure" ]; then
             HEADLINE="⚠️ <b>${KIND} had a problem</b>"
+          elif [ -n "${PLAY_DRAFT}" ]; then
+            HEADLINE="📝 <b>${KIND} uploaded: Google Play needs one more step</b>"
           elif [ "${PRODUCTION}" = "true" ]; then
             HEADLINE="🚀 <b>Production release sent to the stores</b>"
           else
@@ -150,6 +163,9 @@ jobs:
             MESSAGE+="🔀 <b>Pull request:</b> <a href='${PR_URL}'>$(esc "${PR_TITLE}")</a>${NL}"
           fi
           MESSAGE+="🔎 <b>Details:</b> <a href='${RUN_URL}'>open the run on GitHub</a>${NL}"
+          if [ -n "${PLAY_DRAFT}" ]; then
+            MESSAGE+="📝 <b>Google Play:</b> saved as a draft, because the game has never been published there. In Play Console finish the tasks on its Dashboard, then open the release and send it for review.${NL}"
+          fi
           # The console reads the failed job's log and says who fixes it: the person
           # deploying (in App Store Connect or Play Console) or the developer.
           if [ "${IOS_RESULT}" = "failure" ] || [ "${ANDROID_RESULT}" = "failure" ]; then
