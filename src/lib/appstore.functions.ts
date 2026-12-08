@@ -11,6 +11,7 @@ import {
   versionStateOf,
   type AscApi,
 } from "./asc.server";
+import { iosBundleIdOf } from "./app-outputs";
 
 async function assertAdmin(supabase: any, userId: string) {
   const { data, error } = await supabase
@@ -76,7 +77,8 @@ export const cancelOpenReviewSubmission = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     await assertAdmin(context.supabase, context.userId);
     const app = await loadApp(context.supabase, data.appId);
-    const bundleId = app.bundle_id as string | null;
+    // The App Store app, which for some games has another ID than the Android one.
+    const bundleId = iosBundleIdOf(app);
     if (!bundleId) throw new Error("This app has no bundle ID set.");
 
     const api = await createAscApi();
@@ -109,7 +111,8 @@ export const getAppStoreVersionState = createServerFn({ method: "POST" })
       return { available: false };
     }
 
-    const bundleId = app.bundle_id as string | null;
+    // The App Store app, which for some games has another ID than the Android one.
+    const bundleId = iosBundleIdOf(app);
     if (!bundleId) {
       return { available: true, error: "This app has no bundle ID set yet." };
     }

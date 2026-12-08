@@ -20,7 +20,14 @@ import {
   getCommitsAheadOfLatestTag,
 } from "@/lib/deploy.functions";
 import { cancelOpenReviewSubmission, getAppStoreVersionState } from "@/lib/appstore.functions";
-import { checkAndroidKeystoreSecrets, checkIosSecrets } from "@/lib/capacitor.functions";
+import {
+  checkAndroidDemoKeystoreSecrets,
+  checkAndroidKeystoreSecrets,
+  checkIosSecrets,
+} from "@/lib/capacitor.functions";
+import { appOutputs } from "@/lib/app-outputs";
+import { findSteamUploadApp } from "@/lib/steam-upload.functions";
+import { SteamUploadPanel } from "@/components/SteamUploadPanel";
 import { DEFAULT_RELEASE_NOTES } from "@/lib/release-notes";
 import { RunFailure } from "@/components/RunFailure";
 import { Button } from "@/components/ui/button";
@@ -197,16 +204,38 @@ function DeployPanel({
     queryFn: () => checkKeystoreFn({ data: { appId } }),
     staleTime: 60_000,
   });
+  // A game that also ships a free Android demo from this repo (app-outputs.ts) gets a
+  // third box. It has its own upload key, so it is checked on its own.
+  const outputs = appOutputs({ github_owner: githubOwner, github_repo: githubRepo });
+  const hasDemo = Boolean(outputs.androidDemo);
+  const checkDemoFn = useServerFn(checkAndroidDemoKeystoreSecrets);
+  const demoQ = useQuery({
+    queryKey: ["android-demo-secrets", appId],
+    queryFn: () => checkDemoFn({ data: { appId } }),
+    staleTime: 60_000,
+    enabled: hasDemo,
+  });
   const iosReady = iosSecretsQ.data?.configured === true;
   const androidReady = keystoreQ.data?.configured === true;
+  const demoReady = hasDemo && demoQ.data?.configured === true;
   // null until ticked or unticked by hand; until then a ready platform starts ticked.
   const [iosChoice, setIosChoice] = useState<boolean | null>(null);
   const [androidChoice, setAndroidChoice] = useState<boolean | null>(null);
+  const [demoChoice, setDemoChoice] = useState<boolean | null>(null);
   const deployIos = iosReady && (iosChoice ?? true);
   const deployAndroid = androidReady && (androidChoice ?? true);
+  const deployDemo = demoReady && (demoChoice ?? true);
   // Deploying while one check is still out could leave off a platform that is about to
   // turn out ready. A failed check is no longer pending, so this never sticks.
-  const platformsPending = iosSecretsQ.isPending || keystoreQ.isPending;
+  const platformsPending =
+    iosSecretsQ.isPending || keystoreQ.isPending || (hasDemo && demoQ.isPending);
+  const chosenPlatforms = [
+    ...(deployIos ? ["iOS"] : []),
+    ...(deployAndroid ? ["Android"] : []),
+    ...(deployDemo ? ["Android demo"] : []),
+  ];
+  // Only a deploy.yml with the demo job takes this input; any other refuses the run.
+  const demoInput = hasDemo ? { deploy_android_demo: deployDemo } : {};
   const [prodDialogOpen, setProdDialogOpen] = useState(false);
   const [releaseNotes, setReleaseNotes] = useState(DEFAULT_RELEASE_NOTES);
   // Never ship blank notes: an emptied box falls back to the generic text.
@@ -323,11 +352,8 @@ function DeployPanel({
   }, [currentVersion, repoVersion]);
 
   const deployM = useMutation({
-    mutationFn: () => {
-      const platforms = [];
-      if (deployIos) platforms.push("iOS");
-      if (deployAndroid) platforms.push("Android");
-      return deployFn({
+    mutationFn: () =>
+      deployFn({
         data: {
           appId,
           workflowFile: "deploy.yml",
@@ -335,17 +361,14 @@ function DeployPanel({
           inputs: {
             deploy_ios: deployIos,
             deploy_android: deployAndroid,
+            ...demoInput,
             marketing_version: marketingVersion.trim() || undefined,
           },
         },
-      });
-    },
+      }),
     onSuccess: () => {
-      const platforms = [];
-      if (deployIos) platforms.push("iOS");
-      if (deployAndroid) platforms.push("Android");
       const versionStr = marketingVersion.trim() ? ` v${marketingVersion}` : "";
-      toast.success(`Deploying ${platforms.join(" + ")}${versionStr} on ${ref}`);
+      toast.success(`Deploying ${chosenPlatforms.join(" + ")}${versionStr} on ${ref}`);
       setTimeout(() => qc.invalidateQueries({ queryKey: ["runs", appId] }), 1500);
     },
     onError: (e: Error) => toast.error(e.message),
@@ -361,6 +384,7 @@ function DeployPanel({
           inputs: {
             deploy_ios: deployIos,
             deploy_android: deployAndroid,
+            ...demoInput,
             marketing_version: marketingVersion.trim() || undefined,
             production: true,
             release_notes: effectiveReleaseNotes,
@@ -368,11 +392,10 @@ function DeployPanel({
         },
       }),
     onSuccess: () => {
-      const platforms = [];
-      if (deployIos) platforms.push("iOS");
-      if (deployAndroid) platforms.push("Android");
       const versionStr = marketingVersion.trim() ? ` v${marketingVersion}` : "";
-      toast.success(`Releasing to production ${platforms.join(" + ")}${versionStr} on ${ref}`);
+      toast.success(
+        `Releasing to production ${chosenPlatforms.join(" + ")}${versionStr} on ${ref}`,
+      );
       setProdDialogOpen(false);
       setReleaseNotes(DEFAULT_RELEASE_NOTES);
       setTimeout(() => qc.invalidateQueries({ queryKey: ["runs", appId] }), 1500);
@@ -381,14 +404,15 @@ function DeployPanel({
   });
 
   const usingDefaultNotes = !releaseNotes.trim();
+  const deployPlay = deployAndroid || deployDemo;
   const storesLabel =
-    deployIos && deployAndroid ? "both stores" : deployIos ? "the App Store" : "Google Play";
+    deployIos && deployPlay ? "both stores" : deployIos ? "the App Store" : "Google Play";
   const actionsDisabled =
     deployM.isPending ||
     prodDeployM.isPending ||
     platformsPending ||
     !ref.trim() ||
-    (!deployIos && !deployAndroid);
+    (!deployIos && !deployAndroid && !deployDemo);
 
   return (
     <section className="mb-10">
@@ -423,6 +447,21 @@ function DeployPanel({
               />
               <span className="text-sm font-medium">Android</span>
             </label>
+            {hasDemo && (
+              <label
+                className={`flex items-center gap-2 ${demoReady ? "cursor-pointer" : "cursor-not-allowed opacity-50"}`}
+                title={outputs.androidDemo?.packageName}
+              >
+                <input
+                  type="checkbox"
+                  checked={deployDemo}
+                  disabled={!demoReady}
+                  onChange={(e) => setDemoChoice(e.target.checked)}
+                  className="h-4 w-4 rounded border-gray-300"
+                />
+                <span className="text-sm font-medium">Android demo</span>
+              </label>
+            )}
           </div>
 
           {aheadData?.tag ? (
@@ -464,8 +503,32 @@ function DeployPanel({
             Checking which stores this app is set up for…
           </p>
         ) : (
-          (!iosReady || !androidReady) && (
+          (!iosReady || !androidReady || (hasDemo && !demoReady)) && (
             <div className="space-y-1 text-xs text-muted-foreground">
+              {hasDemo && !demoReady && (
+                <p>
+                  {demoQ.isError ? (
+                    <>
+                      Couldn&apos;t check the Android demo&apos;s signing key ({demoQ.error.message}
+                      ).{" "}
+                      <button
+                        type="button"
+                        className="underline hover:text-foreground"
+                        onClick={() => demoQ.refetch()}
+                        disabled={demoQ.isFetching}
+                      >
+                        Check again
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      Android demo is off: this game doesn&apos;t have the Google Play signing key
+                      of the demo app ({outputs.androidDemo?.packageName}) yet. That&apos;s for the
+                      developer: it is added once, and then the box works like the others.
+                    </>
+                  )}
+                </p>
+              )}
               {!iosReady && (
                 <PlatformOffNote
                   appId={appId}
@@ -1054,7 +1117,33 @@ export function AppDeployTab({
           and save the changes.
         </section>
       )}
+      {app.is_active && <SteamDeploy githubOwner={app.github_owner} githubRepo={app.github_repo} />}
       <RunsHistory appId={app.id} game={app.name} />
     </>
+  );
+}
+
+/**
+ * A repo that also makes the game's Steam build (app-outputs.ts) shows that upload here
+ * too, so every release of the game is sent from one tab. The upload belongs to the
+ * console app holding the Steam page, the same one its Store → Steam shows.
+ */
+function SteamDeploy({ githubOwner, githubRepo }: { githubOwner: string; githubRepo: string }) {
+  const steamAppId = appOutputs({ github_owner: githubOwner, github_repo: githubRepo }).steamAppId;
+  const findFn = useServerFn(findSteamUploadApp);
+  const q = useQuery({
+    queryKey: ["steam-upload-app", steamAppId],
+    queryFn: () => findFn({ data: { steamAppId: steamAppId! } }),
+    enabled: steamAppId != null,
+    staleTime: 5 * 60_000,
+  });
+  if (steamAppId == null || !q.data) return null;
+  return (
+    <section className="mb-10">
+      <div className="mb-3">
+        <span className="label-mono">steam</span>
+      </div>
+      <SteamUploadPanel appId={q.data.id} />
+    </section>
   );
 }

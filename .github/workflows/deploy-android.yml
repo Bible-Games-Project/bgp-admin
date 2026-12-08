@@ -42,6 +42,21 @@ on:
         required: false
         type: string
         default: ""
+      build-env:
+        description: "KEY=VALUE lines set for the game's own build (e.g. BGP_DEMO=1 for a demo app)"
+        required: false
+        type: string
+        default: ""
+      application-id:
+        description: "Ship under this Google Play package instead of the one in android/app/build.gradle (a second app from the same repo, like a demo)"
+        required: false
+        type: string
+        default: ""
+      app-label:
+        description: "Name under the icon on the phone, instead of the one in strings.xml"
+        required: false
+        type: string
+        default: ""
       release-notes-locale:
         description: "Play Store listing locale the release notes are written for (must already exist in the listing)"
         required: false
@@ -105,6 +120,22 @@ jobs:
 
       - name: Install dependencies
         run: bun install
+
+      - name: Set the build variables
+        if: inputs.build-env != ''
+        env:
+          BUILD_ENV: ${{ inputs.build-env }}
+        run: |
+          set -euo pipefail
+          while IFS= read -r line; do
+            [ -z "$line" ] && continue
+            if ! printf '%s' "$line" | grep -Eq '^[A-Z_][A-Z0-9_]*='; then
+              echo "::error title=build-env::Not a KEY=VALUE line: $line"
+              exit 1
+            fi
+            echo "$line" >> "$GITHUB_ENV"
+            echo "Build variable: ${line%%=*}"
+          done <<< "$BUILD_ENV"
 
       - name: Build web assets
         run: bun run build
@@ -203,6 +234,46 @@ jobs:
 
       - name: Sync Capacitor (Android)
         run: bunx cap sync android
+
+      # A second Google Play app built from the same repo (the free demo of a paid game)
+      # needs its own package and a name that tells it apart on the phone. Only this CI
+      # checkout changes; the Kotlin/Java namespace stays, so the code is untouched.
+      - name: Use the app ID and name of this release
+        if: inputs.application-id != '' || inputs.app-label != ''
+        env:
+          APPLICATION_ID: ${{ inputs.application-id }}
+          APP_LABEL: ${{ inputs.app-label }}
+        run: |
+          set -euo pipefail
+          node - << 'EOF'
+          const fs = require('fs');
+          const { APPLICATION_ID: id, APP_LABEL: label } = process.env;
+          if (id) {
+            if (!/^[a-zA-Z][\w]*(\.[a-zA-Z][\w]*)+$/.test(id)) {
+              console.log(`::error title=application-id::Not a valid Android package: ${id}`);
+              process.exit(1);
+            }
+            const file = 'android/app/build.gradle';
+            const src = fs.readFileSync(file, 'utf8');
+            const re = /applicationId\s*(=\s*)?["'][^"']+["']/;
+            if (!re.test(src)) {
+              console.log(`::error title=application-id::No applicationId in ${file}`);
+              process.exit(1);
+            }
+            fs.writeFileSync(file, src.replace(re, `applicationId "${id}"`));
+            console.log(`applicationId -> ${id}`);
+          }
+          if (label) {
+            const file = 'android/app/src/main/res/values/strings.xml';
+            const xml = label.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/'/g, "\\'");
+            let src = fs.readFileSync(file, 'utf8');
+            for (const name of ['app_name', 'title_activity_main']) {
+              src = src.replace(new RegExp(`(<string name="${name}">)[^<]*(</string>)`), `$1${xml}$2`);
+            }
+            fs.writeFileSync(file, src);
+            console.log(`App name -> ${label}`);
+          }
+          EOF
 
       - name: Setup Java
         uses: actions/setup-java@v4

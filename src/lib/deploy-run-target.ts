@@ -15,15 +15,25 @@ export type RunJob = {
 export type RunTargetInfo = {
   /** null when the run doesn't say, e.g. an Android-only run from before job names said it. */
   target: RunTarget | null;
-  /** The stores this run built for, in the order iOS, Android. */
-  platforms: ("iOS" | "Android")[];
+  /** The stores this run built for, in the order iOS, Android, Android demo. */
+  platforms: Platform[];
   /** Google Play only took a draft: someone still has to send it for review. */
   playDraft?: boolean;
 };
 
-// The caller's job id ("ios", "android") comes first, then the reusable workflow's job name.
-const platformOf = (name: string): "iOS" | "Android" | null =>
-  /^ios(\s|\/|$)/i.test(name) ? "iOS" : /^android(\s|\/|$)/i.test(name) ? "Android" : null;
+export type Platform = "iOS" | "Android" | "Android demo";
+const PLATFORM_ORDER: Platform[] = ["iOS", "Android", "Android demo"];
+
+// The caller's job id ("ios", "android", "android-demo" for a game that also ships a demo
+// app, see app-outputs.ts) comes first, then the reusable workflow's job name.
+const platformOf = (name: string): Platform | null =>
+  /^ios(\s|\/|$)/i.test(name)
+    ? "iOS"
+    : /^android(\s|\/|$)/i.test(name)
+      ? "Android"
+      : /^android-demo(\s|\/|$)/i.test(name)
+        ? "Android demo"
+        : null;
 
 // deploy-ios.yml and deploy-android.yml end their job name with the target in brackets.
 function targetFromName(name: string): RunTarget | null {
@@ -60,7 +70,7 @@ export function runTarget(event: string, jobs: RunJob[]): RunTargetInfo {
       targetFromName(job.name) ?? (platform === "iOS" ? iosTargetFromSteps(job) : null);
     if (target) targets.push(target);
   }
-  platforms.sort((a, b) => (a === "iOS" ? -1 : b === "iOS" ? 1 : 0));
+  platforms.sort((a, b) => PLATFORM_ORDER.indexOf(a) - PLATFORM_ORDER.indexOf(b));
 
   let target: RunTarget | null = targets.includes("production")
     ? "production"

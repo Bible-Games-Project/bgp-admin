@@ -450,6 +450,22 @@ jobs:
           // Switch all CODE_SIGN_STYLE from Automatic to Manual
           content = content.replace(/CODE_SIGN_STYLE = Automatic;/g, 'CODE_SIGN_STYLE = Manual;');
 
+          // The App Store app can have another bundle ID than the Android package the
+          // Capacitor project was made with (Didactic Jesus Game: one repo, two IDs). Build
+          // under the one App Store Connect knows; for every other game it is the same ID.
+          const bundleId = process.env.BUNDLE_IDENTIFIER;
+          if (bundleId) {
+            if (!/^[A-Za-z0-9.-]+$/.test(bundleId)) {
+              console.log('::error title=bundle-identifier::Not a valid bundle ID: ' + bundleId);
+              process.exit(1);
+            }
+            content = content.replace(
+              /([ \t]+PRODUCT_BUNDLE_IDENTIFIER = )[^;]+;/g,
+              (_, head) => `${head}${bundleId};`,
+            );
+            console.log('Bundle ID: ' + bundleId);
+          }
+
           // Inject manual signing keys into every buildSettings block that has a
           // PRODUCT_BUNDLE_IDENTIFIER (Debug + Release of the App target). Project-level
           // configs don't have it, and SPM package targets aren't in the pbxproj at all,
@@ -465,6 +481,7 @@ jobs:
           EOF
         env:
           PBXPROJ: ${{ inputs.ios-project-dir }}/${{ inputs.ios-project-file }}/project.pbxproj
+          BUNDLE_IDENTIFIER: ${{ inputs.bundle-identifier }}
 
       - name: Write App Store Connect API key
         env:

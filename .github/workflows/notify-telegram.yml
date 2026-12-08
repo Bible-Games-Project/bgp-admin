@@ -20,6 +20,10 @@ on:
         description: "Android job result (success/failure/skipped)"
         required: false
         type: string
+      android-demo-result:
+        description: "Result of the Android demo job, for a game that also ships a demo app"
+        required: false
+        type: string
     secrets:
       TELEGRAM_BOT_TOKEN:
         required: true
@@ -82,6 +86,7 @@ jobs:
           PLATFORMS: ${{ inputs.platforms }}
           IOS_RESULT: ${{ inputs.ios-result }}
           ANDROID_RESULT: ${{ inputs.android-result }}
+          ANDROID_DEMO_RESULT: ${{ inputs.android-demo-result }}
           REPO_NAME: ${{ github.repository }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
           # A run URL needs the owner/repo path: without it GitHub answers 404.
@@ -127,6 +132,7 @@ jobs:
           }
           add_platform iOS "${IOS_RESULT}"
           add_platform Android "${ANDROID_RESULT}"
+          add_platform "Android demo" "${ANDROID_DEMO_RESULT}"
           PLATFORMS_LINE="${PLATFORMS_LINE%   }"
           # Callers from before the per-store results only pass the platforms label
           if [ -z "${PLATFORMS_LINE}" ]; then
@@ -141,7 +147,7 @@ jobs:
           else
             KIND="Beta"
           fi
-          if [ "${IOS_RESULT}" = "failure" ] || [ "${ANDROID_RESULT}" = "failure" ]; then
+          if [ "${IOS_RESULT}" = "failure" ] || [ "${ANDROID_RESULT}" = "failure" ] || [ "${ANDROID_DEMO_RESULT}" = "failure" ]; then
             HEADLINE="⚠️ <b>${KIND} had a problem</b>"
           elif [ -n "${PLAY_DRAFT}" ]; then
             HEADLINE="📝 <b>${KIND} uploaded: Google Play needs one more step</b>"
@@ -168,7 +174,7 @@ jobs:
           fi
           # The console reads the failed job's log and says who fixes it: the person
           # deploying (in App Store Connect or Play Console) or the developer.
-          if [ "${IOS_RESULT}" = "failure" ] || [ "${ANDROID_RESULT}" = "failure" ]; then
+          if [ "${IOS_RESULT}" = "failure" ] || [ "${ANDROID_RESULT}" = "failure" ] || [ "${ANDROID_DEMO_RESULT}" = "failure" ]; then
             MESSAGE+="🧭 <b>What now:</b> the game's Deploy tab in the console shows the error, ready to paste into an AI chat, and whether it's yours to fix: <a href='${CONSOLE_URL}/apps'>open the console</a>${NL}"
           fi
           MESSAGE+="🧑🏻‍💻 <b>Published by:</b> ${ACTOR}"

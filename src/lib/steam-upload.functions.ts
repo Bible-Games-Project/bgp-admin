@@ -312,3 +312,23 @@ export const uploadToSteam = createServerFn({ method: "POST" })
     });
     return { ok: true };
   });
+
+/**
+ * The console app that holds a game's Steam page (steam_app_id), so a web game whose repo
+ * also makes the Steam build (app-outputs.ts) can show its Upload to Steam in Deploy.
+ */
+export const findSteamUploadApp = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((i) => z.object({ steamAppId: z.number().int().positive() }).parse(i))
+  .handler(async ({ data, context }) => {
+    await assertAdmin(context.supabase, context.userId);
+    if (!steamBuildFor(data.steamAppId)) return null;
+    const { data: rows, error } = await context.supabase
+      .from("apps")
+      .select("id, name")
+      .eq("steam_app_id", data.steamAppId)
+      .limit(1);
+    if (error) throw new Error(error.message);
+    const row = rows?.[0] as { id: string; name: string } | undefined;
+    return row ? { id: row.id, name: row.name } : null;
+  });

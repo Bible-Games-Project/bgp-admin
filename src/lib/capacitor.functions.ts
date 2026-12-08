@@ -10,6 +10,12 @@ import {
 } from "@/lib/github.functions";
 import { assertNotSelfRepo, isSelfRepo } from "@/lib/self-repo";
 import { buildRepoOf, NOT_A_WEB_GAME_MESSAGE, requireWebGame } from "@/lib/app-kind";
+import {
+  appOutputs,
+  DEMO_KEYSTORE_SECRETS,
+  iosBundleIdOf,
+  type AndroidDemoOutput,
+} from "@/lib/app-outputs";
 
 async function assertAdmin(supabase: any, userId: string) {
   const { data, error } = await supabase
@@ -93,6 +99,28 @@ export const checkAndroidKeystoreSecrets = createServerFn({ method: "POST" })
       fetch(`${base}/KEY_ALIAS`, { headers: githubHeaders() }),
     ]);
     return { configured: r1.ok && r2.ok && r3.ok };
+  });
+
+/**
+ * The Android demo's upload key (app-outputs.ts). Null for a game with no demo app;
+ * otherwise whether the repo has all three DEMO_ secrets.
+ */
+export const checkAndroidDemoKeystoreSecrets = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((i) => z.object({ appId: z.string().uuid() }).parse(i))
+  .handler(async ({ data, context }) => {
+    await assertAdmin(context.supabase, context.userId);
+    const app = await loadApp(context.supabase, data.appId);
+    const demo = appOutputs(app).androidDemo;
+    if (!demo) return { demo: null, configured: false };
+    const base = `https://api.github.com/repos/${app.github_owner}/${app.github_repo}/actions/secrets`;
+    const found = await Promise.all(
+      DEMO_KEYSTORE_SECRETS.map((name) => fetch(`${base}/${name}`, { headers: githubHeaders() })),
+    );
+    return {
+      demo: { packageName: demo.packageName },
+      configured: found.every((r) => r.ok),
+    };
   });
 
 export const generateAndroidKeystoreSecrets = createServerFn({ method: "POST" })
@@ -465,15 +493,18 @@ export const checkDeployWorkflow = createServerFn({ method: "POST" })
         "Automatic deploys (push to deploy-app, merged pull request) only to the stores the game is set up for",
       );
     }
-    if (app.bundle_id && !content.includes(`bundle-identifier: ${JSON.stringify(app.bundle_id)}`)) {
-      missingFeatures.push(`The current bundle ID, ${app.bundle_id}`);
+    const iosBundleId = iosBundleIdOf(app);
+    if (iosBundleId && !content.includes(`bundle-identifier: ${JSON.stringify(iosBundleId)}`)) {
+      missingFeatures.push(`The current bundle ID, ${iosBundleId}`);
+    }
+    const demo = appOutputs(app).androidDemo;
+    if (demo && !content.includes("deploy_android_demo:")) {
+      missingFeatures.push(`The Android demo app, ${demo.packageName}`);
     }
 
     // Anything else that differs from what this version of bgp-admin would commit
     // (an older app name, an older notify job...) still counts as out of date.
-    const expected = app.bundle_id
-      ? buildDeployWorkflowYaml({ bundleId: app.bundle_id, appName: app.name })
-      : content;
+    const expected = app.bundle_id ? deployWorkflowFor(app) : content;
     return {
       exists: true,
       outdated: missingFeatures.length > 0 || content !== expected,
@@ -501,7 +532,7 @@ export const createDeployWorkflow = createServerFn({ method: "POST" })
     }
 
     const branch = app.default_ref || "main";
-    const content = buildDeployWorkflowYaml({ bundleId: app.bundle_id, appName: app.name });
+    const content = deployWorkflowFor(app);
 
     const filePath = ".github/workflows/deploy.yml";
     const apiUrl = `https://api.github.com/repos/${app.github_owner}/${app.github_repo}/contents/${filePath}`;
@@ -541,14 +572,97 @@ export const createDeployWorkflow = createServerFn({ method: "POST" })
     };
   });
 
-/** The deploy.yml bgp-admin commits into an app repo. The check above compares against it. */
+/** The deploy.yml for this app as this version of bgp-admin writes it. */
+export function deployWorkflowFor(app: {
+  bundle_id: string;
+  name: string;
+  github_owner?: string | null;
+  github_repo?: string | null;
+}) {
+  const outputs = appOutputs(app);
+  return buildDeployWorkflowYaml({
+    bundleId: app.bundle_id,
+    appName: app.name,
+    iosBundleId: outputs.iosBundleId,
+    androidDemo: outputs.androidDemo,
+  });
+}
+
+/**
+ * The deploy.yml bgp-admin commits into an app repo. The check above compares against it.
+ * A game with extra releases (app-outputs.ts) gets its iOS bundle ID and an android-demo
+ * job; for every other game the file is exactly what it was before those existed, so no
+ * repo reads as out of date because of them.
+ */
 export function buildDeployWorkflowYaml({
   bundleId,
   appName,
+  iosBundleId,
+  androidDemo,
 }: {
   bundleId: string;
   appName: string;
+  iosBundleId?: string;
+  androidDemo?: AndroidDemoOutput;
 }): string {
+  const demo = androidDemo;
+  const demoInput = demo
+    ? [
+        "      deploy_android_demo:",
+        `        description: ${JSON.stringify(`Deploy the Android demo (${demo.packageName})`)}`,
+        "        type: boolean",
+        "        default: false",
+      ]
+    : [];
+  const demoPlanEnv = demo
+    ? [
+        "          ASKED_DEMO: ${{ inputs.deploy_android_demo == true }}",
+        "          HAS_DEMO: ${{ secrets.DEMO_ANDROID_KEYSTORE != '' && secrets.DEMO_KEYSTORE_PASSWORD != '' && secrets.DEMO_KEY_ALIAS != '' }}",
+      ]
+    : [];
+  // The demo is its own release: a push or a merged pull request never ships it, only
+  // the console's box does.
+  const demoPlanRun = demo
+    ? [
+        '          demo=false; [ "$EVENT" = "workflow_dispatch" ] && demo=$ASKED_DEMO',
+        '          echo "android_demo=$demo" >> "$GITHUB_OUTPUT"',
+      ]
+    : [];
+  const demoJob = demo
+    ? [
+        "  android-demo:",
+        "    needs: plan",
+        "    if: needs.plan.outputs.android_demo == 'true'",
+        "    uses: Bible-Games-Project/bgp-admin/.github/workflows/deploy-android.yml@main",
+        "    with:",
+        `      package-name: ${demo.packageName}`,
+        `      application-id: ${demo.packageName}`,
+        `      app-label: ${JSON.stringify(demo.appLabel)}`,
+        `      build-env: ${JSON.stringify(
+          Object.entries(demo.buildEnv)
+            .map(([k, v]) => `${k}=${v}`)
+            .join("\n"),
+        )}`,
+        "      marketing-version: ${{ inputs.marketing_version }}",
+        "      skip-upload: ${{ inputs.generate_aab_only == true }}",
+        "      play-track: ${{ inputs.production == true && 'production' || 'internal' }}",
+        "      release-notes: ${{ inputs.release_notes }}",
+        "    secrets:",
+        "      ANDROID_KEYSTORE: ${{ secrets.DEMO_ANDROID_KEYSTORE }}",
+        "      KEYSTORE_PASSWORD: ${{ secrets.DEMO_KEYSTORE_PASSWORD }}",
+        "      KEY_ALIAS: ${{ secrets.DEMO_KEY_ALIAS }}",
+        "      GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}",
+        "",
+      ]
+    : [];
+  const builds = demo ? "[ios, android, android-demo]" : "[ios, android]";
+  const notifyIf = demo
+    ? "      always() && (needs.ios.result != 'skipped' || needs.android.result != 'skipped' || needs.android-demo.result != 'skipped')"
+    : "      always() && (needs.ios.result != 'skipped' || needs.android.result != 'skipped')";
+  const tagIf = demo
+    ? "    if: always() && (needs.ios.result == 'success' || needs.android.result == 'success' || needs.android-demo.result == 'success')"
+    : "    if: always() && (needs.ios.result == 'success' || needs.android.result == 'success')";
+
   return [
     "name: Deploy",
     "",
@@ -568,6 +682,7 @@ export function buildDeployWorkflowYaml({
     '        description: "Deploy Android"',
     "        type: boolean",
     "        default: false",
+    ...demoInput,
     "      marketing_version:",
     '        description: "Marketing version (e.g. 1.0). Leave empty to use package.json"',
     "        type: string",
@@ -595,6 +710,7 @@ export function buildDeployWorkflowYaml({
     "    outputs:",
     "      ios: ${{ steps.plan.outputs.ios }}",
     "      android: ${{ steps.plan.outputs.android }}",
+    ...(demo ? ["      android_demo: ${{ steps.plan.outputs.android_demo }}"] : []),
     "    steps:",
     "      - id: plan",
     "        env:",
@@ -604,6 +720,7 @@ export function buildDeployWorkflowYaml({
     "          ASKED_ANDROID: ${{ inputs.deploy_android == true || inputs.generate_aab_only == true }}",
     "          HAS_IOS: ${{ secrets.IOS_BUILD_PROVISION_PROFILE_BASE64 != '' && secrets.IOS_EXPORT_OPTIONS_PLIST != '' }}",
     "          HAS_ANDROID: ${{ secrets.ANDROID_KEYSTORE != '' && secrets.KEYSTORE_PASSWORD != '' && secrets.KEY_ALIAS != '' }}",
+    ...demoPlanEnv,
     "        run: |",
     '          if [ "$EVENT" = "workflow_dispatch" ]; then',
     "            ios=$ASKED_IOS; android=$ASKED_ANDROID",
@@ -616,6 +733,7 @@ export function buildDeployWorkflowYaml({
     "          fi",
     '          echo "ios=$ios" >> "$GITHUB_OUTPUT"',
     '          echo "android=$android" >> "$GITHUB_OUTPUT"',
+    ...demoPlanRun,
     "",
     "  ios:",
     "    needs: plan",
@@ -623,7 +741,7 @@ export function buildDeployWorkflowYaml({
     "    uses: Bible-Games-Project/bgp-admin/.github/workflows/deploy-ios.yml@main",
     "    with:",
     "      marketing-version: ${{ inputs.marketing_version }}",
-    `      bundle-identifier: ${JSON.stringify(bundleId)}`,
+    `      bundle-identifier: ${JSON.stringify(iosBundleId ?? bundleId)}`,
     "      submit-for-review: ${{ inputs.production == true }}",
     "      release-notes: ${{ inputs.release_notes }}",
     "    secrets:",
@@ -653,22 +771,24 @@ export function buildDeployWorkflowYaml({
     "      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}",
     "      GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}",
     "",
+    ...demoJob,
     "  notify:",
-    "    needs: [ios, android]",
+    `    needs: ${builds}`,
     "    if: |",
-    "      always() && (needs.ios.result != 'skipped' || needs.android.result != 'skipped')",
+    notifyIf,
     "    uses: Bible-Games-Project/bgp-admin/.github/workflows/notify-telegram.yml@main",
     "    with:",
     "      ios-result: ${{ needs.ios.result }}",
     "      android-result: ${{ needs.android.result }}",
+    ...(demo ? ["      android-demo-result: ${{ needs.android-demo.result }}"] : []),
     `      app-name: ${JSON.stringify(appName)}`,
     "    secrets:",
     "      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}",
     "      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}",
     "",
     "  tag:",
-    "    needs: [ios, android]",
-    "    if: always() && (needs.ios.result == 'success' || needs.android.result == 'success')",
+    `    needs: ${builds}`,
+    tagIf,
     "    permissions:",
     "      contents: write",
     "    uses: Bible-Games-Project/bgp-admin/.github/workflows/tag-release.yml@main",

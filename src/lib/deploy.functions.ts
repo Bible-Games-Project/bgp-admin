@@ -392,6 +392,13 @@ export const triggerDeploy = createServerFn({ method: "POST" })
     });
     if (!res.ok) {
       const text = await res.text();
+      // A box the repo's deploy.yml doesn't know yet (the Android demo, before Setup
+      // rewrote the file) makes GitHub refuse the whole run.
+      if (res.status === 422 && /unexpected inputs/i.test(text)) {
+        throw new Error(
+          "This game's deploy workflow is older than the console. In Setup, press Update on Deploy Workflow, then deploy again.",
+        );
+      }
       throw new Error(`GitHub dispatch failed (${res.status}): ${text.slice(0, 200)}`);
     }
     return { ok: true, ref, workflowFile: data.workflowFile };
