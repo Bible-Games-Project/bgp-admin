@@ -10,6 +10,7 @@ import { Notice } from "@/components/StoreListingParts";
 import {
   connectSteamAccount,
   getSteamUpload,
+  requestNewSteamGuardCode,
   sendSteamGuardCode,
   uploadToSteam,
   type SteamUpload,
@@ -97,7 +98,7 @@ function SteamUploadBody({ appId, info }: { appId: string; info: SteamUpload }) 
   }
 
   if (s.kind === "needs-code") {
-    return <CodeForm appId={appId} badCode={s.badCode} />;
+    return <CodeForm appId={appId} badCode={s.badCode} onReconnect={() => setReconnect(true)} />;
   }
 
   return (
@@ -222,10 +223,28 @@ function ConnectForm({ appId, onDone }: { appId: string; onDone: () => void }) {
   );
 }
 
-function CodeForm({ appId, badCode }: { appId: string; badCode: boolean }) {
+function CodeForm({
+  appId,
+  badCode,
+  onReconnect,
+}: {
+  appId: string;
+  badCode: boolean;
+  onReconnect: () => void;
+}) {
   const fn = useServerFn(sendSteamGuardCode);
   const qc = useQueryClient();
   const [code, setCode] = useState("");
+  const againFn = useServerFn(requestNewSteamGuardCode);
+  const again = useMutation({
+    mutationFn: () => againFn({ data: { appId } }),
+    onSuccess: () => {
+      setCode("");
+      toast.success("Signing in to Steam again. A new code is on its way.");
+      void qc.invalidateQueries({ queryKey: ["steam-upload", appId] });
+    },
+    onError: (e) => toast.error((e as Error).message),
+  });
   const m = useMutation({
     mutationFn: () => fn({ data: { appId, code } }),
     onSuccess: () => {
@@ -248,7 +267,7 @@ function CodeForm({ appId, badCode }: { appId: string; badCode: boolean }) {
       >
         {badCode
           ? "Use the code in the newest email from Steam to the upload account's address."
-          : "Look in the email of the Steam upload account for a message from Steam with a five-character code, and type it here."}
+          : "Steam sent it to the email address of the upload account you connected (the one you made for the console, not your own account unless they share an address). It has five letters or numbers. Type it here."}
       </Notice>
       <div className="flex gap-2 items-end">
         <div className="space-y-1">
@@ -265,6 +284,29 @@ function CodeForm({ appId, badCode }: { appId: string; badCode: boolean }) {
         <Button type="submit" disabled={m.isPending || !code.trim()}>
           {m.isPending && <Loader2 className="h-4 w-4 animate-spin mr-1" />}
           Send
+        </Button>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+        <span className="text-muted-foreground">No email from Steam, or the code is old?</span>
+        <Button
+          type="button"
+          variant="link"
+          size="sm"
+          className="px-0 h-auto text-xs"
+          disabled={again.isPending}
+          onClick={() => again.mutate()}
+        >
+          {again.isPending && <Loader2 className="h-3 w-3 animate-spin mr-1" />}
+          Send me a new code
+        </Button>
+        <Button
+          type="button"
+          variant="link"
+          size="sm"
+          className="px-0 h-auto text-xs"
+          onClick={onReconnect}
+        >
+          Use another Steam account
         </Button>
       </div>
     </form>

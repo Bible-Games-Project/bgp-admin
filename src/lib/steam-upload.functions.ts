@@ -289,6 +289,29 @@ export const sendSteamGuardCode = createServerFn({ method: "POST" })
     return { ok: true };
   });
 
+/**
+ * The code never arrived, or it's too old: sign in again with the stored password, so Steam
+ * emails a new code. Any code typed before is dropped, so the run asks for a fresh one.
+ */
+export const requestNewSteamGuardCode = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) => appInput.parse(input))
+  .handler(async ({ data, context }) => {
+    await assertAdmin(context.supabase, context.userId);
+    const cfg = await loadSteamBuild(context.supabase, data.appId);
+    const secrets = await listSecretNames(cfg);
+    if (!secrets.has(STEAM_SECRETS.password)) {
+      throw new Error("Type the Steam account's name and password again.");
+    }
+    const runs = await listRuns(cfg);
+    if (runs[0] && runs[0].status !== "completed") {
+      throw new Error("A Steam run is already going. Wait for it to finish.");
+    }
+    await deleteSecrets(cfg, [STEAM_SECRETS.code]);
+    await dispatch(cfg, { mode: "login", branch: STEAM_UPLOAD_BRANCH, description: "" });
+    return { ok: true };
+  });
+
 export const uploadToSteam = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input) =>
