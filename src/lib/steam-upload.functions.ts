@@ -19,6 +19,7 @@ import {
   normalizeSteamCode,
   readOnlyZipEntry,
   steamBuildFor,
+  steamFailuresFromLog,
   steamUploadState,
   type SteamBuildConfig,
   type SteamRun,
@@ -151,21 +152,45 @@ async function listRuns(cfg: SteamBuildConfig): Promise<SteamRun[]> {
 async function runAnnotations(cfg: SteamBuildConfig, runId: number) {
   const res = await gh(`${repoUrl(cfg)}/actions/runs/${runId}/jobs`);
   if (!res.ok) return [];
-  const { jobs = [] } = (await res.json()) as { jobs?: { id: number }[] };
+  const { jobs = [] } = (await res.json()) as {
+    jobs?: { id: number; conclusion?: string | null }[];
+  };
   const out: { title: string; message: string; level: string }[] = [];
   for (const job of jobs.slice(0, 3)) {
     const a = await gh(`${repoUrl(cfg)}/check-runs/${job.id}/annotations`);
-    if (!a.ok) continue;
-    const list = (await a.json()) as {
-      title?: string;
-      message?: string;
-      annotation_level?: string;
-    }[];
-    for (const x of list) {
-      out.push({ title: x.title ?? "", message: x.message ?? "", level: x.annotation_level ?? "" });
+    const list = a.ok
+      ? ((await a.json()) as { title?: string; message?: string; annotation_level?: string }[])
+      : [];
+    const found = list.map((x) => ({
+      title: x.title ?? "",
+      message: x.message ?? "",
+      level: x.annotation_level ?? "",
+    }));
+    // A failed job with no Steam annotation may still have printed why: read its log.
+    if (job.conclusion === "failure" && !found.some((x) => x.title.startsWith("steam-"))) {
+      out.push(...(await jobLogFailures(cfg, job.id)));
     }
+    out.push(...found);
   }
   return out;
+}
+
+/**
+ * The Steam failures in a job's log. The log answers with a redirect to a signed download
+ * link on another host, which needs no token: it's fetched without one.
+ */
+async function jobLogFailures(cfg: SteamBuildConfig, jobId: number) {
+  try {
+    const res = await fetch(`${repoUrl(cfg)}/actions/jobs/${jobId}/logs`, {
+      headers: githubHeaders(),
+      redirect: "manual",
+    });
+    const location = res.headers.get("location");
+    const log = location ? await fetch(location) : res;
+    return log.ok ? steamFailuresFromLog(await log.text()) : [];
+  } catch {
+    return [];
+  }
 }
 
 /**

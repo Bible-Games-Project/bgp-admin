@@ -10,6 +10,7 @@ import {
   buildSteamUploadWorkflowYaml,
   normalizeSteamCode,
   readOnlyZipEntry,
+  steamFailuresFromLog,
   steamBuildFor,
   steamUploadState,
   type SteamRun,
@@ -149,6 +150,18 @@ describe("panel state", () => {
     expect(s).toMatchObject({ kind: "ready", lastError: "data/Map003.json is not valid JSON" });
   });
 
+  test("a sign-in that failed without saying why never offers the upload", () => {
+    const s = steamUploadState({
+      secrets: firstLogin,
+      runs: [run({ title: "Sign in to Steam", conclusion: "failure" })],
+      annotations: [
+        { title: "", message: "Process completed with exit code 1.", level: "failure" },
+      ],
+    });
+    expect(s).toMatchObject({ kind: "needs-password" });
+    expect(s.kind === "needs-password" && s.reason).toContain("sign in");
+  });
+
   test("signed in, nothing uploaded yet", () => {
     const s = steamUploadState({
       secrets: connected,
@@ -187,4 +200,41 @@ describe("session artifact", () => {
 test("Steam Guard codes", () => {
   expect(normalizeSteamCode(" 4f7kd ")).toBe("4F7KD");
   expect(normalizeSteamCode("4F7")).toBeNull();
+});
+
+describe("Steam failures in a job log", () => {
+  // From a real run: steamcmd's last line leaves a colour code, and the script's own source
+  // (with its echo "::error …" lines) is printed before it runs.
+  const log = [
+    '2026-12-09T10:17:19.0695284Z \x1b[36;1m    echo "::error title=steam-rate-limit::Steam has had too many sign-ins from GitHub for now. Try again in an hour."\x1b[0m',
+    '2026-12-09T10:17:19.0697693Z \x1b[36;1m    echo "::error title=steam-code::Steam emailed a Steam Guard code to the account\'s address."\x1b[0m',
+    "2026-12-09T10:17:22.6710520Z \x1b[0mERROR (Account Logon Denied)",
+    "2026-12-09T10:17:22.6745446Z \x1b[0m::error title=steam-code::Steam emailed a Steam Guard code to the account's address.",
+    "2026-12-09T10:17:22.6755812Z ##[error]Process completed with exit code 1.",
+  ].join("\r\n");
+
+  test("finds the printed one, not the script's source", () => {
+    expect(steamFailuresFromLog(log)).toEqual([
+      {
+        title: STEAM_FAILURES.code,
+        message: "Steam emailed a Steam Guard code to the account's address.",
+        level: "failure",
+      },
+    ]);
+  });
+
+  test("so the panel asks for the code", () => {
+    expect(
+      steamUploadState({
+        secrets: firstLogin,
+        runs: [run({ title: "Sign in to Steam", conclusion: "failure" })],
+        annotations: steamFailuresFromLog(log),
+      }),
+    ).toMatchObject({ kind: "needs-code", badCode: false });
+  });
+
+  test("the workflow starts its errors on a clean line", () => {
+    const yaml = buildSteamUploadWorkflowYaml(djg, RPGMAKER_CHECK_SCRIPT);
+    expect(yaml).toContain("printf '\\033[0m\\n'");
+  });
 });

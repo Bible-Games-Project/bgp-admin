@@ -166,6 +166,9 @@ export function signInScript(): string[] {
     // No prompts: a missing code or password ends the login instead of waiting for a keyboard.
     '  timeout 300 steamcmd +@ShutdownOnFailedCommand 1 +@NoPromptForPassword 1 +login "$@" +quit </dev/null >"$log" 2>&1',
     '  tail -n 15 "$log"',
+    // steamcmd ends without a newline and in the middle of a colour code: without a clean line
+    // the ::error below is glued to it and GitHub doesn't make it an annotation.
+    "  printf '\\033[0m\\n'",
     '  grep -q "Waiting for user info...OK" "$log"',
     "}",
     "ok=",
@@ -231,9 +234,10 @@ export function uploadScript(cfg: SteamBuildConfig): string[] {
     "VDF",
     'log="$RUNNER_TEMP/upload.log"',
     'timeout 3000 steamcmd +@ShutdownOnFailedCommand 1 +@NoPromptForPassword 1 +login "$STEAM_USERNAME" +run_app_build "$vdf" +quit </dev/null 2>&1 | tee "$log"',
+    "printf '\\033[0m\\n'",
     'build=$(grep -oE "BuildID [0-9]+" "$log" | tail -n 1 | grep -oE "[0-9]+" || true)',
     'if ! grep -q "Successfully finished AppID" "$log" || grep -qE "^ERROR|ERROR!" "$log"; then',
-    '  why=$(grep -E "ERROR|Failed|FAILED" "$log" | tail -n 3 | tr "\\n" " ")',
+    '  why=$(grep -E "ERROR|Failed|FAILED" "$log" | tail -n 3 | sed "s/\\x1b\\[[0-9;]*m//g" | tr "\\n" " ")',
     `  echo "::error title=${f.upload}::Steam did not take the build. \${why}"`,
     "  exit 1",
     "fi",
@@ -414,8 +418,17 @@ export function steamUploadState(input: {
     return { kind: "needs-password", run: latest, reason: failure!.message };
   }
   if (!hasSession) {
-    // Connected but never signed in: the first login run hasn't run, or failed without a reason.
-    if (!latest || !isLoginRun(latest)) return { kind: "needs-password", run: null, reason: "" };
+    // Connected but never signed in, or the session wasn't kept: uploading needs a session, so
+    // never offer it. A sign-in that failed without saying why asks for the account again.
+    const loginRun = latest && isLoginRun(latest) ? latest : null;
+    const failedLogin = loginRun?.conclusion != null && loginRun.conclusion !== "success";
+    return {
+      kind: "needs-password",
+      run: loginRun,
+      reason: failedLogin
+        ? "Steam didn't let the console sign in. Type the account's name and password again."
+        : "",
+    };
   }
 
   const lastUpload = runs.find((r) => !isLoginRun(r)) ?? null;
@@ -435,6 +448,23 @@ export function steamUploadState(input: {
     lastError,
     rateLimited: title === STEAM_FAILURES.rateLimit,
   };
+}
+
+/**
+ * The Steam failures a job's log printed, for when GitHub made no annotation of them (an
+ * ::error glued to steamcmd's last colour code isn't one). Only lines that start with the
+ * command count: the script's own `echo "::error …"` lines are in the log too.
+ */
+export function steamFailuresFromLog(
+  log: string,
+): { title: string; message: string; level: string }[] {
+  const out: { title: string; message: string; level: string }[] = [];
+  // eslint-disable-next-line no-control-regex -- colour codes are what's being skipped
+  const re = /^(?:\S+Z )?(?:\x1b\[[0-9;]*m)*::error title=(steam-[a-z-]+)::(.*)$/gm;
+  for (const m of log.matchAll(re)) {
+    out.push({ title: m[1], message: m[2].replace(/\r$/, "").trim(), level: "failure" });
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------------------
