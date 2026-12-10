@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { requireWebGame } from "@/lib/app-kind";
+import { assetPlan, CAPACITOR_CONFIG_FILES } from "@/lib/asset-plan";
 
 async function assertAdmin(supabase: any, userId: string) {
   const { data, error } = await supabase
@@ -16,7 +17,7 @@ async function assertAdmin(supabase: any, userId: string) {
 async function loadApp(supabase: any, appId: string) {
   const { data, error } = await supabase
     .from("apps")
-    .select("github_owner, github_repo, default_ref")
+    .select("github_owner, github_repo, default_ref, icon_data_url")
     .eq("id", appId)
     .maybeSingle();
   if (error) throw new Error(error.message);
@@ -86,6 +87,29 @@ async function fetchGithubFileAsDataUrl(
   return { dataUrl: `data:${ext};base64,${base64}`, sha: json.sha };
 }
 
+async function fetchGithubFileExists(
+  owner: string,
+  repo: string,
+  ref: string,
+  path: string,
+  token: string,
+): Promise<boolean> {
+  const res = await fetch(
+    `https://api.github.com/repos/${owner}/${repo}/contents/${encodeURIComponent(path)}?ref=${encodeURIComponent(ref)}`,
+    {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "bgp-admin",
+      },
+    },
+  );
+  if (res.status === 404) return false;
+  if (!res.ok) throw new Error(`GitHub API error ${res.status} reading ${path}`);
+  return true;
+}
+
 export const getAppAssetPreview = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input) =>
@@ -100,6 +124,24 @@ export const getAppAssetPreview = createServerFn({ method: "POST" })
     await assertAdmin(context.supabase, context.userId);
     const app = await loadApp(context.supabase, data.appId);
     const token = getGithubPAT();
+
+    // A repo that isn't a phone app (the website) only has the icon the console shows.
+    const configs = await Promise.all(
+      CAPACITOR_CONFIG_FILES.map((path) =>
+        fetchGithubFileExists(app.github_owner, app.github_repo, app.default_ref, path, token),
+      ),
+    );
+    if (assetPlan(data.type, configs.some(Boolean)) !== "generate") {
+      return {
+        light: data.type === "icon" ? ((app.icon_data_url as string | null) ?? null) : null,
+        dark: null,
+        lightSha: null,
+        darkSha: null,
+        ref: app.default_ref,
+        repo: `${app.github_owner}/${app.github_repo}`,
+        consoleOnly: true,
+      };
+    }
 
     const lightPath =
       data.type === "icon" ? "mobile-assets/logo.png" : "mobile-assets/splash.png";
@@ -130,6 +172,7 @@ export const getAppAssetPreview = createServerFn({ method: "POST" })
       darkSha: dark?.sha ?? null,
       ref: app.default_ref,
       repo: `${app.github_owner}/${app.github_repo}`,
+      consoleOnly: false,
     };
   });
 

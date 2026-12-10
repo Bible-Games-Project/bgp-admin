@@ -2,6 +2,12 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { requireWebGame } from "@/lib/app-kind";
+import {
+  assetPlan,
+  CAPACITOR_CONFIG_FILES,
+  CONSOLE_ICON_ONLY_MESSAGE,
+  NO_SPLASH_MESSAGE,
+} from "@/lib/asset-plan";
 
 async function assertAdmin(supabase: any, userId: string) {
   const { data, error } = await supabase
@@ -34,6 +40,31 @@ function githubHeaders() {
     "X-GitHub-Api-Version": "2022-11-28",
     "User-Agent": "bgp-admin-assets",
   };
+}
+
+/** Whether the game's repo is set up as a phone app (it has a Capacitor config). */
+async function repoHasCapacitorConfig(owner: string, repo: string, branch: string) {
+  const found = await Promise.all(
+    CAPACITOR_CONFIG_FILES.map(async (path) => {
+      const res = await fetch(
+        `https://api.github.com/repos/${owner}/${repo}/contents/${path}?ref=${encodeURIComponent(branch)}`,
+        { headers: githubHeaders() },
+      );
+      if (res.status === 404) return false;
+      if (!res.ok)
+        throw new Error(`Could not read ${path} from ${owner}/${repo}: GitHub said ${res.status}`);
+      return true;
+    }),
+  );
+  return found.some(Boolean);
+}
+
+/** The small icon the console shows for the game (apps list, Home), from the client's thumbnail. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- same untyped client as assertAdmin above
+async function saveConsoleIcon(supabase: any, appId: string, thumbnail: string) {
+  const dataUrl = thumbnail.startsWith("data:") ? thumbnail : `data:image/png;base64,${thumbnail}`;
+  const { error } = await supabase.from("apps").update({ icon_data_url: dataUrl }).eq("id", appId);
+  return error ? (error.message as string) : null;
 }
 
 /**
@@ -88,6 +119,18 @@ export const uploadAndGenerateAsset = createServerFn({ method: "POST" })
     const owner = app.github_owner;
     const repo = app.github_repo;
     const branch = app.default_ref || "main";
+
+    // A repo that isn't a phone app (the website) has no phone sizes to make: the
+    // workflow would fail at "Check if assets exist" after committing the image there.
+    const plan = assetPlan(data.type, await repoHasCapacitorConfig(owner, repo, branch));
+    if (plan === "no-splash") throw new Error(NO_SPLASH_MESSAGE);
+    if (plan === "console-icon-only") {
+      if (!data.iconThumbnail)
+        throw new Error("The icon preview could not be made. Pick the image again.");
+      const saveError = await saveConsoleIcon(context.supabase, data.appId, data.iconThumbnail);
+      if (saveError) throw new Error(`Could not save the icon: ${saveError}`);
+      return { success: true, commitUrl: undefined, message: CONSOLE_ICON_ONLY_MESSAGE };
+    }
 
     try {
       // Helper to convert Uint8Array to base64 safely (without stack overflow)
@@ -265,16 +308,8 @@ export const uploadAndGenerateAsset = createServerFn({ method: "POST" })
       // The thumbnail is generated client-side (~128x128 PNG) and kept tiny
       // to avoid bloating the apps list payload.
       if (data.type === "icon" && data.iconThumbnail) {
-        const dataUrl = data.iconThumbnail.startsWith("data:")
-          ? data.iconThumbnail
-          : `data:image/png;base64,${data.iconThumbnail}`;
-        const { error: updErr } = await context.supabase
-          .from("apps")
-          .update({ icon_data_url: dataUrl })
-          .eq("id", data.appId);
-        if (updErr) {
-          console.error("Failed to cache icon_data_url:", updErr.message);
-        }
+        const saveError = await saveConsoleIcon(context.supabase, data.appId, data.iconThumbnail);
+        if (saveError) console.error("Failed to cache icon_data_url:", saveError);
       }
 
       return {

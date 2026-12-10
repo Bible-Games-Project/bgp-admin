@@ -321,6 +321,12 @@ export function AppAssetUpload({ type, appId, onSuccess }: AppAssetUploadProps) 
     }
   };
 
+  // A game that isn't a phone app only has the light icon the console shows.
+  const previewSlots = [
+    { label: "Light", mode: "light" as const, src: previewQuery.data?.light },
+    { label: "Dark", mode: "dark" as const, src: previewQuery.data?.dark },
+  ].filter((slot) => !previewQuery.data?.consoleOnly || slot.mode === "light");
+
   return (
     <div className="space-y-6">
       <div className="rounded-lg border p-6 space-y-4">
@@ -328,9 +334,11 @@ export function AppAssetUpload({ type, appId, onSuccess }: AppAssetUploadProps) 
           <div>
             <h3 className="text-lg font-semibold">Current {typeLabel}</h3>
             <p className="text-xs text-muted-foreground font-mono mt-1">
-              {previewQuery.data
-                ? `${previewQuery.data.repo}@${previewQuery.data.ref}`
-                : "Loaded from GitHub"}
+              {previewQuery.data?.consoleOnly
+                ? "The icon the console shows. This game isn't set up as a phone app."
+                : previewQuery.data
+                  ? `${previewQuery.data.repo}@${previewQuery.data.ref}`
+                  : "Loaded from GitHub"}
             </p>
           </div>
           <Button
@@ -361,10 +369,7 @@ export function AppAssetUpload({ type, appId, onSuccess }: AppAssetUploadProps) 
           </p>
         ) : (
           <div className="grid grid-cols-2 gap-4">
-            {([
-              { label: "Light", mode: "light" as const, src: previewQuery.data?.light },
-              { label: "Dark", mode: "dark" as const, src: previewQuery.data?.dark },
-            ]).map((slot) => (
+            {previewSlots.map((slot) => (
               <div key={slot.label} className="space-y-2">
                 <p className="text-xs font-mono text-muted-foreground">
                   {slot.label}
@@ -381,7 +386,7 @@ export function AppAssetUpload({ type, appId, onSuccess }: AppAssetUploadProps) 
                     <span className="text-[10px] font-mono">not uploaded</span>
                   </div>
                 )}
-                {slot.src && (
+                {slot.src && !previewQuery.data?.consoleOnly && (
                   <Button
                     variant="outline"
                     size="sm"
