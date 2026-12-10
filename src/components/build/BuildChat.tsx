@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { formatDistanceToNowStrict } from "date-fns";
 import {
@@ -63,7 +63,12 @@ function useNow(active: boolean) {
   }, [active]);
 }
 
-function TurnView({
+/**
+ * One message and Claude's answer. Memoized: a long chat (the website's had 40+ messages in a
+ * morning) re-rendered every message on each keystroke and on each second of the "Working"
+ * clock, which made the whole console stutter. Now only the message that changed renders.
+ */
+const TurnView = memo(function TurnView({
   turn,
   repo,
   waitingFor,
@@ -79,6 +84,8 @@ function TurnView({
   const parts = segments(turn.events);
   const hasText = turn.events.some((e) => e.kind === "text");
   const running = turn.status === "running";
+  // Only the running message shows a clock, so only it ticks.
+  useNow(running);
   return (
     <div className="space-y-3">
       <div className="flex justify-end">
@@ -158,7 +165,7 @@ function TurnView({
       </div>
     </div>
   );
-}
+});
 
 /** Files dragged from the desktop onto the chat; anything else (text, links) is ignored. */
 function droppedFiles(transfer: DataTransfer | null) {
@@ -199,7 +206,14 @@ export function BuildChat({
   setDraft: (text: string) => void;
 }) {
   const active = turns.find((t) => isActiveTurn(t.status));
-  useNow(Boolean(active));
+  // The page makes a new function on every render; a stable one lets each message skip
+  // re-rendering when nothing in it changed.
+  const openAttachmentRef = useRef(onOpenAttachment);
+  openAttachmentRef.current = onOpenAttachment;
+  const openAttachment = useCallback(
+    (attachment: BuildAttachment) => openAttachmentRef.current(attachment),
+    [],
+  );
   const listRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -350,7 +364,7 @@ export function BuildChat({
               repo={repo}
               waitingFor={waitingFor}
               runnerOnline={runner.online}
-              onOpenAttachment={onOpenAttachment}
+              onOpenAttachment={openAttachment}
             />
           ))
         )}
