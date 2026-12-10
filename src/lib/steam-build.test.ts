@@ -10,6 +10,7 @@ import {
   buildSteamUploadWorkflowYaml,
   normalizeSteamCode,
   readOnlyZipEntry,
+  signInScript,
   steamFailuresFromLog,
   steamBuildFor,
   steamUploadState,
@@ -236,5 +237,44 @@ describe("Steam failures in a job log", () => {
   test("the workflow starts its errors on a clean line", () => {
     const yaml = buildSteamUploadWorkflowYaml(djg, RPGMAKER_CHECK_SCRIPT);
     expect(yaml).toContain("printf '\\033[0m\\n'");
+  });
+});
+
+describe("signed-in check", () => {
+  // The script's own grep line, run by bash against steamcmd logs from real runs.
+  const check = signInScript()
+    .find((l) => l.includes("grep -aqE"))!
+    .trim();
+  const signedIn = (log: string) => {
+    const file = join(mkdtempSync(join(tmpdir(), "steam-login-")), "login.log");
+    writeFileSync(file, log);
+    return Bun.spawnSync(["bash", "-c", check], { env: { log: file } }).exitCode === 0;
+  };
+  const E = "\x1b[0m";
+
+  test("newer steamcmd: other waits between «Waiting for user info...» and its OK", () => {
+    expect(
+      signedIn(
+        `${E}\x1b[1mSteam Guard code provided.\n` +
+          `${E}Logging in user 'x' [U:1:0] to Steam Public...${E}OK\n` +
+          `${E}Waiting for client config...${E}OK\n` +
+          `${E}Waiting for user info...${E}Waiting for compat in post-logon took: 0.098725sOK\n` +
+          `${E}Unloading Steam API...${E}OK\n`,
+      ),
+    ).toBe(true);
+  });
+
+  test("older steamcmd: OK right after", () => {
+    expect(signedIn(`Waiting for client config...OK\nWaiting for user info...OK\n`)).toBe(true);
+  });
+
+  test("Steam asking for a Steam Guard code is not signed in", () => {
+    expect(
+      signedIn(
+        `${E}Logging in user 'x' [U:1:0] to Steam Public...${E}\n` +
+          "This computer has not been authenticated for your account using Steam Guard.\n" +
+          `${E}ERROR (Account Logon Denied)\n${E}Unloading Steam API...${E}OK\n`,
+      ),
+    ).toBe(false);
   });
 });

@@ -151,6 +151,9 @@ export function packageScript(cfg: SteamBuildConfig): string[] {
   ];
 }
 
+/** grep -E pattern for a steamcmd log that ended signed in. */
+export const STEAM_SIGNED_IN = "Waiting for user info\\.\\.\\..*OK";
+
 /**
  * Signs steamcmd in: with the stored session, else with the account's name and password (and
  * the Steam Guard code when there is one). On success it leaves the session, encrypted, in
@@ -169,7 +172,9 @@ export function signInScript(): string[] {
     // steamcmd ends without a newline and in the middle of a colour code: without a clean line
     // the ::error below is glued to it and GitHub doesn't make it an annotation.
     "  printf '\\033[0m\\n'",
-    '  grep -q "Waiting for user info...OK" "$log"',
+    // Signed in once steamcmd has the user's info. Newer steamcmd prints other waits between
+    // "Waiting for user info..." and its OK («...Waiting for compat in post-logon took: 0.1sOK»).
+    `  grep -aqE "${STEAM_SIGNED_IN}" "$log"`,
     "}",
     "ok=",
     'if [ -n "${STEAM_SESSION:-}" ] && [ -n "${STEAM_SESSION_KEY:-}" ]; then',
