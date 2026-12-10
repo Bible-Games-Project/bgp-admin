@@ -25,6 +25,7 @@ import {
 } from "@/lib/app-kind";
 import { isSelfRepo } from "@/lib/self-repo";
 import { AppAssetUpload } from "@/components/AppAssetUpload";
+import { AppOrientationSetting } from "@/components/AppOrientationSetting";
 import { AppEnvironmentEditor } from "@/components/AppEnvironmentEditor";
 import { AppSetupTab } from "@/components/AppSetupTab";
 import { AppAddonsTab } from "@/components/AppAddonsTab";
@@ -367,6 +368,18 @@ function AppDetailPage() {
                   qc.invalidateQueries({ queryKey: ["app", id] });
                 }}
               />
+            </div>
+
+            <Separator />
+
+            <div className="space-y-4">
+              <div>
+                <h2 className="text-xl font-semibold mb-2">Screen orientation</h2>
+                <p className="text-sm text-muted-foreground">
+                  Which way players can hold the iPhone, iPad and Android app.
+                </p>
+              </div>
+              <AppOrientationSetting appId={id} />
             </div>
 
             <Separator />
