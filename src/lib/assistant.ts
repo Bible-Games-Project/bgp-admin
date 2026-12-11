@@ -4,10 +4,21 @@
 // console through the tools /api/assistant/* answers (assistant.server.ts), and proposes
 // actions, which the chat shows as buttons the person presses: the console then does the
 // thing as the person, with its own server functions. Claude never changes anything itself.
-// Shared by the page (components/assistant/), the server functions and the build server's
-// prompts (agent-runner/lib.mjs mirrors ACTION_DOCS).
+// Shared by the page (components/assistant/) and the server functions, which send the whole
+// system prompt with each turn (the build server keeps no copy of it).
+
+import { REPLY_LIMITS, type ReplyStore } from "./reviews";
+import { charCount } from "./store-listing";
 
 export const ASSISTANT_NAME = "Ruben";
+
+/** The window event that opens Ruben and sends him a message (askRuben). */
+export const RUBEN_ASK_EVENT = "ruben:ask";
+
+/** Opens Ruben and sends him this message as the person, e.g. from a page's button. */
+export function askRuben(prompt: string) {
+  window.dispatchEvent(new CustomEvent(RUBEN_ASK_EVENT, { detail: { prompt } }));
+}
 
 /** Where the person is when they write, sent with each message. */
 export type PageContext = {
@@ -96,7 +107,7 @@ export function describeContext(context: PageContext) {
 //
 // The chat turns it into a button. What each type does, and with which server function, is in
 // components/assistant/actions.tsx; this is their shape. Keep ACTION_DOCS, what Claude is
-// told, in step with it (agent-runner/lib.mjs carries the same text for the system prompt).
+// told, in step with it.
 
 export type AssistantAction =
   | { type: "open"; label: string; to: string }
@@ -129,6 +140,14 @@ export type AssistantAction =
       endsOn?: string;
       appId?: string;
       notes?: string;
+    }
+  | {
+      type: "reply_review";
+      label: string;
+      appId: string;
+      store: ReplyStore;
+      reviewId: string;
+      text: string;
     };
 
 export const SETUP_STEPS = ["capacitor", "preview_deploy", "deploy_workflow"] as const;
@@ -232,6 +251,17 @@ export function parseAction(json: string): AssistantAction | null {
         ...(notes ? { notes } : {}),
       };
     }
+    case "reply_review": {
+      const appId = uuid("appId");
+      const store = str("store", 20);
+      const reviewId = str("reviewId", 200);
+      // Not cut to fit: a reply the store would refuse is shown as it is, not sent half.
+      const text = typeof r.text === "string" ? r.text.trim() : "";
+      if (!appId || !reviewId || !text) return null;
+      if (store !== "app_store" && store !== "google_play") return null;
+      if (charCount(text) > REPLY_LIMITS[store]) return null;
+      return { type: "reply_review", label, appId, store, reviewId, text };
+    }
     default:
       return null;
   }
@@ -262,10 +292,7 @@ export function splitReply(text: string): ReplySegment[] {
   return out;
 }
 
-/**
- * What Claude is told about the actions it may propose. The same text lives in
- * agent-runner/lib.mjs (ASSISTANT_ACTION_DOCS); change both.
- */
+/** What Claude is told about the actions it may propose. */
 export const ACTION_DOCS = `Propose an action as a fenced block with the language "action" holding one JSON object; the chat shows it as a button, and the person decides. "label" (what the button says, at most 80 characters) is required in all of them. The types:
 - {"type":"open","label":…,"to":"/apps/<id>?tab=store"}: opens a page of the console. Paths: / (Home), /apps, /apps/<id> (tabs: ?tab=setup, deploy, store, addons, testers), /apps/<id>/build (the Build chat), /revenue, /downloads, /expenses, /reviews, /settings/claude.
 - {"type":"build_chat","label":…,"appId":…,"message":…}: sends "message" to that web game's Build chat, where Claude changes the game's code and the preview updates. The way to change a game. Write the message as the person would, with everything Claude there needs.
@@ -275,7 +302,18 @@ export const ACTION_DOCS = `Propose an action as a fenced block with the languag
 - {"type":"release_version","label":…,"appId":…,"versionId":…}: publishes an App Store version Apple approved and left waiting for the developer (Home shows those; the home tool gives the versionId).
 - {"type":"setup_step","label":…,"appId":…,"step":"capacitor"|"preview_deploy"|"deploy_workflow"}: runs one of a web game's setup steps.
 - {"type":"create_app","label":…,"name":…,"repoName":…,"bundleId":…}: creates a new web game: its GitHub repo, its Cloudflare preview and its page in the console. repoName and bundleId are optional.
-- {"type":"save_expense","label":…,"name":…,"amount":12.5,"currency":"EUR"|"USD","frequency":"once"|"monthly"|"yearly","startsOn":"2026-11-01","endsOn":…,"appId":…,"notes":…}: adds an expense (Expenses).`;
+- {"type":"save_expense","label":…,"name":…,"amount":12.5,"currency":"EUR"|"USD","frequency":"once"|"monthly"|"yearly","startsOn":"2026-11-01","endsOn":…,"appId":…,"notes":…}: adds an expense (Expenses).
+- {"type":"reply_review","label":…,"appId":…,"store":"app_store"|"google_play","reviewId":…,"text":…}: answers a player's review on the App Store or Google Play with "text", which the chat shows above the button. Apple shows it once it has checked it (about a day); Google Play at once. At most ${REPLY_LIMITS.google_play} characters on Google Play and ${REPLY_LIMITS.app_store} on the App Store. Steam has no way to reply from the console: for a Steam review give the text and the review's link, and the person pastes it on Steam.`;
+
+/** How Ruben writes the replies to players' reviews. */
+export const REVIEW_REPLY_GUIDE = [
+  "Replying to players' reviews (the Reviews page, or when asked):",
+  "- One reply_review action per review that waits for a reply, for every review you were given, even more than two, each with the review's own appId, store and reviewId. A line before each one says which review it answers (game, store, stars, a few words of it).",
+  "- Write in the review's language. Warm, kind and short (two or three sentences; under 350 characters on Google Play): thank the player by what they said, not with a stock phrase. To a happy player, thanks and something they liked. To a complaint or a bug, sorry, what we'll do or what helps (an update coming, how to get past it), never arguing; don't promise dates or features you don't know of. To a review you can't understand or that is only a few letters, a short thanks.",
+  "- Sign as the Bible Games Project team. Faith-friendly is fine when the player's review is; don't preach.",
+  "- The stores' rules: the reply answers what the player wrote and nothing else. No marketing or invitations (no Discord, social media, other games or links), no personal data, nothing offered in exchange for a better rating, and don't ask them to change their stars. If the person asks to add a call to action, explain that Apple (guideline 5.6.1) and Google Play don't allow promotion in replies, and that it belongs in the store description or inside the game.",
+  "- Don't reply to a review that already has a reply unless asked to change it.",
+].join("\n");
 
 /**
  * Appended to Claude Code's own system prompt for each of Ruben's turns. The console sends
@@ -289,12 +327,14 @@ export function assistantSystemPrompt() {
     "",
     "How you work:",
     "- Look before you answer about the state of things: your tools read the console (home, apps, app, build_chat, expenses, revenue, downloads, reviews, settings). Don't guess numbers or states.",
-    "- You can't change anything yourself. To get something done, propose an action (below): the chat shows it as a button, the person presses it, and the console does it as them. Never say something was done unless the message says they pressed it. One or two actions per reply, the ones that fit.",
+    "- You can't change anything yourself. To get something done, propose an action (below): the chat shows it as a button, the person presses it, and the console does it as them. Never say something was done unless the message says they pressed it. One or two actions per reply, the ones that fit (replies to reviews are the exception: one per review, below).",
     "- Changes to a web game (its code, its content, a bug) go through its Build chat: propose build_chat with a complete message, written as the person would say it, with everything Claude there needs. Say that the preview updates about a minute after Claude finishes.",
     "- When a web game's preview is missing, or doesn't show work the person says they did, its Build chat page says why and has the button that fixes it: turning the preview on, or bringing work left on a claude/ branch (from Claude Code on the web) into main. Propose opening /apps/<id>/build.",
     "- What the console can't do (an app's price, its age rating, a store account matter), explain where to do it in the store's console, naming its Spanish labels (Compilación, Información para el equipo de revisión…), since that's the language those consoles show them in here.",
     "- Reply in the language of the person's message. Short and plain: lead with the answer or the finding, then what to do. At most one question when you need a decision. Markdown is shown (bold, lists, and links to console pages written as paths, like /apps/<id>?tab=store).",
     "",
     ACTION_DOCS,
+    "",
+    REVIEW_REPLY_GUIDE,
   ].join("\n");
 }

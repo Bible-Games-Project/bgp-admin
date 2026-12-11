@@ -9,6 +9,7 @@ import {
   MessageSquarePlus,
   Mic,
   MicOff,
+  Send,
   Sparkles,
   Square,
   TriangleAlert,
@@ -23,7 +24,7 @@ import {
   type AssistantTurn,
 } from "@/lib/assistant.functions";
 import { MAX_PROMPT_CHARS, budgetExhaustedShort, isActiveTurn } from "@/lib/agent";
-import { ASSISTANT_NAME, splitReply, type PageContext } from "@/lib/assistant";
+import { ASSISTANT_NAME, RUBEN_ASK_EVENT, splitReply, type PageContext } from "@/lib/assistant";
 import { Markdown } from "@/components/build/Markdown";
 import { StepsGroup, segments } from "@/components/build/Steps";
 import { useDictation } from "@/components/build/useDictation";
@@ -62,11 +63,41 @@ function duration(from: string | null) {
 
 /** Claude's words with the actions it proposes as buttons, in order. */
 function Reply({ text, onRan }: { text: string; onRan: (label: string, outcome: string) => void }) {
+  const parts = splitReply(text);
+  // Replies to several reviews come with one button that sends them all, a little apart.
+  const replies = parts.filter(
+    (segment) => segment.kind === "action" && segment.action.type === "reply_review",
+  ).length;
+  const [sendAll, setSendAll] = useState(0);
+  let nth = 0;
   return (
     <div className="space-y-2">
-      {splitReply(text).map((segment, i) =>
+      {replies > 1 && (
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          className="gap-1.5"
+          onClick={() => {
+            if (
+              confirm(`Send all ${replies} replies to the stores? Each one shows under its review.`)
+            )
+              setSendAll((n) => n + 1);
+          }}
+        >
+          <Send className="h-3.5 w-3.5" /> Send all {replies} replies
+        </Button>
+      )}
+      {parts.map((segment, i) =>
         segment.kind === "action" ? (
-          <ActionButton key={i} action={segment.action} onRan={onRan} />
+          <ActionButton
+            key={i}
+            action={segment.action}
+            onRan={onRan}
+            {...(segment.action.type === "reply_review"
+              ? { pressSignal: sendAll, pressDelay: nth++ * 400 }
+              : {})}
+          />
         ) : (
           <Markdown key={i} text={segment.text} />
         ),
@@ -158,6 +189,7 @@ export function Ruben() {
   const params = useParams({ strict: false }) as { id?: string };
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
+  const [asked, setAsked] = useState<string | null>(null);
   const qc = useQueryClient();
   const getFn = useServerFn(getAssistantChat);
   const sendFn = useServerFn(sendAssistantMessage);
@@ -191,7 +223,18 @@ export function Ruben() {
       }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    // Another page asks something for the person (askRuben): open, and send it below.
+    const onAsk = (e: Event) => {
+      const prompt = (e as CustomEvent<{ prompt?: string }>).detail?.prompt;
+      if (!prompt) return;
+      toggle(true);
+      setAsked(prompt);
+    };
+    window.addEventListener(RUBEN_ASK_EVENT, onAsk);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener(RUBEN_ASK_EVENT, onAsk);
+    };
   }, []);
   const toggle = (next: boolean) => {
     setOpen(next);
@@ -292,6 +335,26 @@ export function Ruben() {
   const onRan = (label: string, outcome: string) => {
     ran.current = [...ran.current.slice(-9), { label, outcome }];
   };
+
+  // What another page asked: sent once the chat has loaded, or left in the box when it
+  // can't go yet (a turn running, no account, the share used up), with the reason.
+  useEffect(() => {
+    if (!asked || !data) return;
+    setAsked(null);
+    if (blocked || active || send.isPending) {
+      setDraft(asked);
+      toast.info(
+        active || send.isPending
+          ? `${ASSISTANT_NAME} is still busy. Your request is in the box: send it when he's done.`
+          : `${ASSISTANT_NAME} can't answer right now. Your request is in the box.`,
+      );
+      return;
+    }
+    stick.current = true;
+    send.mutate(asked);
+    // send is a fresh object each render; the request only goes once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asked, data, blocked, active]);
 
   if (!open) {
     return (

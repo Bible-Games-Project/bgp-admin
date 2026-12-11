@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { ArrowRight, CircleCheck, Loader2, TriangleAlert } from "lucide-react";
@@ -14,6 +15,8 @@ import { triggerDeploy } from "@/lib/deploy.functions";
 import { saveExpense } from "@/lib/expenses.functions";
 import { releaseAppStoreVersion, runChecks } from "@/lib/home.functions";
 import { refreshIncome } from "@/lib/income.functions";
+import type { ReviewReply, StoreReviews } from "@/lib/reviews";
+import { replyToReview } from "@/lib/reviews.functions";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -47,6 +50,8 @@ export function useRunAction() {
   const workflowFn = useServerFn(createDeployWorkflow);
   const createAppFn = useServerFn(createAppWithRepo);
   const expenseFn = useServerFn(saveExpense);
+  const replyFn = useServerFn(replyToReview);
+  const qc = useQueryClient();
 
   return async (action: AssistantAction): Promise<string> => {
     switch (action.type) {
@@ -112,6 +117,23 @@ export function useRunAction() {
           },
         });
         return "the expense was saved";
+      case "reply_review": {
+        const { appId, store, reviewId, text } = action;
+        const reply: ReviewReply = await replyFn({ data: { appId, store, reviewId, text } });
+        // The stores take a while to list a reply, so the Reviews page's copy gets it now
+        // (the same key as ReviewsView's).
+        qc.setQueryData<StoreReviews>(
+          ["reviews", store, appId],
+          (old) =>
+            old && {
+              ...old,
+              reviews: old.reviews.map((r) => (r.id === reviewId ? { ...r, reply } : r)),
+            },
+        );
+        return store === "app_store"
+          ? "the reply was sent; the App Store shows it once Apple has checked it"
+          : "the reply is on Google Play";
+      }
     }
   };
 }
@@ -119,19 +141,29 @@ export function useRunAction() {
 export function ActionButton({
   action,
   onRan,
+  pressSignal = 0,
+  pressDelay = 0,
 }: {
   action: AssistantAction;
   /** What came of it, for Ruben's next message. */
   onRan: (label: string, outcome: string) => void;
+  /** Goes up when a "Send all" presses this one too, after pressDelay ms, without asking. */
+  pressSignal?: number;
+  pressDelay?: number;
 }) {
   const run = useRunAction();
   const [state, setState] = useState<{
     status: "idle" | "running" | "done" | "failed";
     note?: string;
   }>({ status: "idle" });
-  const press = async () => {
-    const ask = CONFIRM[action.type]?.(action);
+  const busy = useRef(false);
+  const stateRef = useRef(state.status);
+  stateRef.current = state.status;
+  const press = async (asked = false) => {
+    if (busy.current) return;
+    const ask = asked ? "" : CONFIRM[action.type]?.(action);
     if (ask && !confirm(ask)) return;
+    busy.current = true;
     setState({ status: "running" });
     try {
       const outcome = await run(action);
@@ -141,17 +173,34 @@ export function ActionButton({
       const note = (error as Error).message;
       setState({ status: "failed", note });
       onRan(action.label, `it failed: ${note}`);
+    } finally {
+      busy.current = false;
     }
   };
+  // A done action stays done; a failed one can be pressed again.
+  useEffect(() => {
+    if (!pressSignal || stateRef.current === "done") return;
+    const timer = setTimeout(() => void press(true), pressDelay);
+    return () => clearTimeout(timer);
+    // Only a new signal presses.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pressSignal]);
   return (
     <div className="space-y-1">
+      {action.type === "reply_review" && (
+        <blockquote className="rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-sm whitespace-pre-wrap break-words">
+          {action.text}
+        </blockquote>
+      )}
       <Button
         type="button"
         size="sm"
         variant={state.status === "done" ? "outline" : "default"}
         className={cn("gap-1.5 max-w-full whitespace-normal h-auto py-1.5 text-left")}
-        disabled={state.status === "running"}
-        onClick={press}
+        disabled={
+          state.status === "running" || (action.type === "reply_review" && state.status === "done")
+        }
+        onClick={() => void press()}
       >
         {state.status === "running" ? (
           <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />

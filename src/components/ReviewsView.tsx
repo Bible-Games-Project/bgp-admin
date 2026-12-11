@@ -1,7 +1,15 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { ExternalLink, Languages, Loader2, Star, ThumbsDown, ThumbsUp } from "lucide-react";
+import {
+  ExternalLink,
+  Languages,
+  Loader2,
+  Sparkles,
+  Star,
+  ThumbsDown,
+  ThumbsUp,
+} from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -25,6 +33,8 @@ import {
 } from "@/components/ui/table";
 import { LimitedField, Notice, RefreshButton } from "@/components/StoreListingParts";
 import type { AppStoreIds } from "@/lib/app-kind";
+import { ASSISTANT_NAME, askRuben } from "@/lib/assistant";
+import { reviewRepliesPrompt } from "@/lib/review-replies";
 import {
   APP_STORE_STOREFRONTS,
   REPLY_LIMITS,
@@ -232,6 +242,19 @@ export function ReviewsView({
   );
   const loading = sources.some((s) => s.loading);
   const fetching = sources.some((s) => s.fetching) || ratings.fetching;
+  // What the filters show that still waits for a reply, for Ruben to draft.
+  const waitingShown = visible.filter(({ review }) => awaitsReply(review));
+  const draftReplies = () => {
+    const { prompt, count, left } = reviewRepliesPrompt(
+      waitingShown.map(({ review, app }) => ({ review, app: { id: app.id, name: app.name } })),
+    );
+    if (!count) return;
+    askRuben(prompt);
+    toast.info(
+      `${ASSISTANT_NAME} is writing ${plural(count, "reply", "replies")}. Read them in his chat and send the ones you like.` +
+        (left ? ` ${left} more after these: press again once they're sent.` : ""),
+    );
+  };
 
   // The same problem (a missing permission, say) often hits several games at once.
   const problems = new Map<string, { store: ReviewStore; message: string; apps: string[] }>();
@@ -363,6 +386,19 @@ export function ReviewsView({
               Not replied yet
             </Label>
           </div>
+          {waitingShown.length > 0 && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="gap-1.5 h-9"
+              title={`${ASSISTANT_NAME} writes a kind reply to each review shown here that waits for one, in its language. Nothing is sent until you press Send in his chat.`}
+              onClick={draftReplies}
+            >
+              <Sparkles className="h-3.5 w-3.5" /> Draft replies with {ASSISTANT_NAME} (
+              {waitingShown.length})
+            </Button>
+          )}
         </div>
 
         {loading && !all.length ? (

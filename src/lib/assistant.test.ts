@@ -137,3 +137,44 @@ describe("actions", () => {
     expect(prompt).toContain("can't change anything yourself");
   });
 });
+
+describe("reply_review", () => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  const action = (over: Record<string, unknown>) =>
+    parseAction(
+      JSON.stringify({
+        type: "reply_review",
+        label: "Reply to Ana",
+        appId: id,
+        store: "google_play",
+        reviewId: "gp:abc",
+        text: "  Thank you, Ana!  ",
+        ...over,
+      }),
+    );
+  test("reads a reply with what the store needs", () => {
+    expect(action({})).toEqual({
+      type: "reply_review",
+      label: "Reply to Ana",
+      appId: id,
+      store: "google_play",
+      reviewId: "gp:abc",
+      text: "Thank you, Ana!",
+    });
+  });
+  test("drops a reply the store can't take", () => {
+    expect(action({ store: "steam" })).toBeNull();
+    expect(action({ text: "" })).toBeNull();
+    expect(action({ reviewId: "" })).toBeNull();
+    expect(action({ appId: "nope" })).toBeNull();
+    // Google Play takes 350 characters; the App Store many more.
+    expect(action({ text: "é".repeat(351) })).toBeNull();
+    expect(action({ text: "é".repeat(350) })).not.toBeNull();
+    expect(action({ store: "app_store", text: "é".repeat(351) })).not.toBeNull();
+  });
+  test("Ruben is told how to write them and what the stores forbid", () => {
+    const prompt = assistantSystemPrompt();
+    expect(prompt).toContain('"type":"reply_review"');
+    expect(prompt).toContain("No marketing or invitations");
+  });
+});
