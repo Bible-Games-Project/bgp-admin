@@ -12,7 +12,11 @@ import {
   attachmentKind,
   attachmentProblem,
   attachmentType,
+  accountFullFrom,
+  accountLimitFailure,
   budgetExhaustedMessage,
+  budgetExhaustedShort,
+  withLimitReached,
   cleanEvent,
   domainRule,
   environmentFrom,
@@ -132,6 +136,7 @@ describe("the weekly share", () => {
       spent: 5.5,
       resetsAt: window,
       exhausted: false,
+      accountFull: null,
     });
     expect(weeklyBudgetFrom(10, usage(57), [7, 3], now).exhausted).toBe(true);
     expect(weeklyBudgetFrom(0, usage(57), [70, 30], now).exhausted).toBe(false);
@@ -144,6 +149,7 @@ describe("the weekly share", () => {
       spent: 0,
       resetsAt: null,
       exhausted: false,
+      accountFull: null,
     });
     expect(weeklyBudgetFrom(10, null, [7, 3]).resetsAt).toBeNull();
   });
@@ -185,8 +191,67 @@ describe("the weekly share", () => {
     expect(resetLabel(window)).toBe("Friday at 07:00");
     expect(resetLabel(null)).toBe("when the limit resets");
     expect(
-      budgetExhaustedMessage({ percent: 10, spent: 10.2, resetsAt: window, exhausted: true }),
+      budgetExhaustedMessage({
+        percent: 10,
+        spent: 10.2,
+        resetsAt: window,
+        exhausted: true,
+        accountFull: null,
+      }),
     ).toContain("10% of it");
+  });
+
+  test("the account's whole limit used up stops the chat even with share left, and says so", () => {
+    const now = new Date("2026-11-03T10:00:00Z");
+    // The chat used 9% of its 30%, but Claude Code elsewhere used the rest of the account
+    const budget = weeklyBudgetFrom(30, usage(100), [9], now);
+    expect(budget.exhausted).toBe(true);
+    expect(budget.accountFull).toEqual({ window: "weekly", resetsAt: window });
+    const said = budgetExhaustedMessage(budget);
+    expect(said).toContain("all of its weekly limit");
+    expect(said).toContain("9% of 30%");
+    expect(said).toContain("Friday at 07:00");
+    expect(budgetExhaustedShort(budget)).toContain("weekly limit is used up until Friday at 07:00");
+    // Without a share
+    expect(budgetExhaustedMessage(weeklyBudgetFrom(0, usage(100), [], now))).toContain(
+      "can't work until Friday at 07:00. The account is shared",
+    );
+    // The five-hour limit counts too; a limit that has reset doesn't
+    const fiveHour = { percent: 100, resetsAt: "2026-11-03T12:00:00.000Z" };
+    expect(accountFullFrom({ ...usage(40), fiveHour }, now)).toEqual({
+      window: "fiveHour",
+      resetsAt: fiveHour.resetsAt,
+    });
+    expect(accountFullFrom(usage(100), new Date("2026-11-08T10:00:00Z"))).toBeNull();
+    expect(accountFullFrom(usage(99.9), now)).toBeNull();
+  });
+
+  test("a message Claude stopped at the account's limit says it's the account's, not the share", () => {
+    const now = new Date("2026-11-03T10:00:00Z");
+    const cli =
+      "Claude didn't finish properly: You've hit your weekly limit · resets Dec 14, 10pm (Europe/Madrid).";
+    // With the reset Claude reported in its usage
+    const known = accountLimitFailure(cli, usage(100), now)!;
+    expect(known.window).toBe("weekly");
+    expect(known.message).toContain("whole account's limit");
+    expect(known.message).toContain("from Friday at 07:00");
+    // Without it, Claude's own words for when
+    expect(accountLimitFailure(cli, null, now)!.message).toContain(
+      "from Dec 14, 10pm (Europe/Madrid)",
+    );
+    // What the build server says since this change, and the session (five-hour) limit
+    const server =
+      "The Claude account has used up its limit for now. Try again when it resets. Claude said: You've hit your session limit · resets 3pm";
+    expect(accountLimitFailure(server, null, now)).toMatchObject({ window: "fiveHour" });
+    expect(accountLimitFailure(server, null, now)!.message).toContain("from 3pm");
+    expect(accountLimitFailure("Claude ran out of memory on the build server.", null)).toBeNull();
+    expect(accountLimitFailure(null, null)).toBeNull();
+  });
+
+  test("a limit Claude refused for is marked as used up, when its reset is known", () => {
+    expect(withLimitReached(usage(97), "weekly")!.weekly!.percent).toBe(100);
+    expect(withLimitReached(usage(97), "fiveHour")).toEqual(usage(97));
+    expect(withLimitReached(null, "weekly")).toBeNull();
   });
 });
 

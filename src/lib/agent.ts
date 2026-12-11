@@ -124,8 +124,29 @@ export type WeeklyBudget = {
   spent: number;
   /** When the current window resets; null until Claude has reported it (or it has passed). */
   resetsAt: string | null;
+  /** The share is used up, or the account's own limit is (accountFull): messages wait. */
   exhausted: boolean;
+  /**
+   * The account's whole limit is used up, whatever the share: the account is shared with
+   * Claude Code elsewhere, which uses it too. Null while it has room.
+   */
+  accountFull: AccountFull | null;
 };
+
+export type AccountFull = { window: "weekly" | "fiveHour"; resetsAt: string };
+
+/** Which of the account's limits Claude last reported as used up, while it hasn't reset. */
+export function accountFullFrom(
+  usage: AgentUsage | null | undefined,
+  now = new Date(),
+): AccountFull | null {
+  for (const window of ["weekly", "fiveHour"] as const) {
+    const w = usage?.[window];
+    if (w && w.percent >= 100 && w.resetsAt && Date.parse(w.resetsAt) > now.getTime())
+      return { window, resetsAt: w.resetsAt };
+  }
+  return null;
+}
 
 const tenth = (n: number) => Math.round(n * 10) / 10;
 
@@ -156,11 +177,13 @@ export function weeklyBudgetFrom(
 ): WeeklyBudget {
   const resetsAt = currentWeeklyWindow(usage, now);
   const spent = resetsAt ? tenth(spends.reduce<number>((sum, x) => sum + (Number(x) || 0), 0)) : 0;
+  const accountFull = accountFullFrom(usage, now);
   return {
     percent,
     spent,
     resetsAt,
-    exhausted: percent > 0 && resetsAt !== null && spent >= percent,
+    exhausted: (percent > 0 && resetsAt !== null && spent >= percent) || accountFull !== null,
+    accountFull,
   };
 }
 
@@ -214,9 +237,74 @@ export function resetLabel(resetsAt: string | null) {
   return `${weekday} at ${time}`;
 }
 
-/** What the chat and the build server say when the share is used up. */
+const limitName = (full: AccountFull) =>
+  full.window === "weekly" ? "weekly limit" : "limit for these hours";
+
+/** What the chat and the build server say when the share (or the account's limit) is used up. */
 export function budgetExhaustedMessage(budget: WeeklyBudget) {
+  const full = budget.accountFull;
+  if (full) {
+    const share =
+      budget.percent > 0
+        ? ` The Build chat's own share isn't what ran out (it has used ${budget.spent}% of ${budget.percent}%):`
+        : "";
+    const shared = share
+      ? " the account is shared with Claude Code used elsewhere, and that counts too."
+      : " The account is shared with Claude Code used elsewhere, and that counts too.";
+    return `The Claude account linked in Settings → Claude has used all of its ${limitName(full)}, so Claude can't work until ${resetLabel(full.resetsAt)}.${share}${shared}`;
+  }
   return `The Build chat has used its share of the Claude account's weekly limit (${budget.percent}% of it), so it waits until ${resetLabel(budget.resetsAt)}. The share is set in Settings → Claude.`;
+}
+
+/** The same, in one short line for a small notice (Ruben, Videos). */
+export function budgetExhaustedShort(budget: WeeklyBudget) {
+  const full = budget.accountFull;
+  return full
+    ? `The Claude account's ${limitName(full)} is used up until ${resetLabel(full.resetsAt)} (Claude Code elsewhere uses the same account).`
+    : `The weekly share of the Claude limit is used up until ${resetLabel(budget.resetsAt)}.`;
+}
+
+// What Claude Code says when the account's limit is used up ("You've hit your weekly limit ·
+// resets Dec 14, 10pm (Europe/Madrid)", "You've hit your session limit"), and what an older
+// build server says in its place.
+const LIMIT_HIT = /hit your (?:[\w-]+ )?limit|usage limit reached|used up its limit/i;
+
+/**
+ * A message that failed because the account's limit was used up, said so the person in the
+ * chat sees it's the account's whole limit (shared with Claude Code elsewhere), not the
+ * chat's share, and when it comes back. Null for any other failure.
+ */
+export function accountLimitFailure(
+  error: string | null | undefined,
+  usage: AgentUsage | null | undefined,
+  now = new Date(),
+): { message: string; window: AccountFull["window"] } | null {
+  if (!error || !LIMIT_HIT.test(error)) return null;
+  const window: AccountFull["window"] = /session|5.?hour|five.?hour/i.test(error)
+    ? "fiveHour"
+    : "weekly";
+  const reported = usage?.[window]?.resetsAt;
+  const when =
+    reported && Date.parse(reported) > now.getTime()
+      ? resetLabel(reported)
+      : /resets ([^·\n]+?)\.?$/im.exec(error)?.[1]?.trim() || "it resets";
+  return {
+    window,
+    message: `The Claude account linked in Settings → Claude has used all of its ${limitName({ window, resetsAt: "" })}, so Claude stopped. It's the whole account's limit, which Claude Code used elsewhere with the same account counts towards, not the Build chat's share. Claude can work again ${when.startsWith("it ") ? `when ${when}` : `from ${when}`}.`,
+  };
+}
+
+/**
+ * The account's usage with a limit Claude refused for marked as used up, so new messages
+ * wait instead of failing the same way. Unchanged when Claude never said when it resets.
+ */
+export function withLimitReached(
+  usage: AgentUsage | null | undefined,
+  window: AccountFull["window"],
+): AgentUsage | null {
+  const w = usage?.[window];
+  if (!usage || !w?.resetsAt || w.percent >= 100) return usage ?? null;
+  return { ...usage, [window]: { ...w, percent: 100 } };
 }
 
 // --- Attachments ----------------------------------------------------------------------------

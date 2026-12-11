@@ -427,10 +427,14 @@ export function readResult({ result, code, stderr, timedOut, minutes, cancelled 
       why: "Claude no longer accepts the linked account. Link it again in Settings → Claude.",
     };
   }
-  if (/usage limit|limit reached|hit your limit|rate.?limit/i.test(said)) {
+  // "You've hit your weekly limit · resets Dec 14, 10pm (Europe/Madrid)": Claude's own words
+  // say which limit and when it comes back (the console words it for the chat).
+  const limit = /hit your (?:[\w-]+ )?limit|usage limit|limit reached|rate.?limit/i.exec(said);
+  if (limit) {
+    const line = said.split("\n").find((l) => limit[0] && l.includes(limit[0]));
     return {
       ok: false,
-      why: "The Claude account has used up its limit for now. Try again when it resets.",
+      why: `The Claude account has used up its limit for now. Try again when it resets.${line ? ` Claude said: ${oneLine(line, 200)}` : ""}`,
     };
   }
   if (result?.subtype === "error_max_turns") {

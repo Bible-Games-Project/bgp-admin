@@ -28,7 +28,12 @@ import {
   stopBuildTurn,
   uploadBuildAttachment,
 } from "@/lib/agent.functions";
-import { MAX_PROMPT_CHARS, isActiveTurn, resetLabel, type BuildAttachment } from "@/lib/agent";
+import {
+  MAX_PROMPT_CHARS,
+  budgetExhaustedShort,
+  isActiveTurn,
+  type BuildAttachment,
+} from "@/lib/agent";
 import { BuildChat } from "@/components/build/BuildChat";
 import { listApps } from "@/lib/apps.functions";
 import { isCurrentUserAdmin } from "@/lib/deploy.functions";
@@ -437,7 +442,7 @@ function VideoChat({ appId, appName }: { appId: string; appName: string }) {
                 ? "No Claude account is linked yet."
                 : blocked === "rejected"
                   ? "Claude no longer accepts the linked account."
-                  : `The weekly share of the Claude limit is used up until ${resetLabel(data!.budget.resetsAt)}.`}{" "}
+                  : budgetExhaustedShort(data!.budget)}{" "}
               <Link to="/settings/claude" className="underline underline-offset-2">
                 Settings → Claude
               </Link>

@@ -22,7 +22,7 @@ import {
   sendAssistantMessage,
   type AssistantTurn,
 } from "@/lib/assistant.functions";
-import { MAX_PROMPT_CHARS, isActiveTurn, resetLabel } from "@/lib/agent";
+import { MAX_PROMPT_CHARS, budgetExhaustedShort, isActiveTurn } from "@/lib/agent";
 import { ASSISTANT_NAME, splitReply, type PageContext } from "@/lib/assistant";
 import { Markdown } from "@/components/build/Markdown";
 import { StepsGroup, segments } from "@/components/build/Steps";
@@ -406,7 +406,7 @@ export function Ruben() {
                 ? "No Claude account is linked yet."
                 : blocked === "rejected"
                   ? "Claude no longer accepts the linked account."
-                  : `The weekly share of the Claude limit is used up until ${resetLabel(data!.budget.resetsAt)}.`}{" "}
+                  : budgetExhaustedShort(data!.budget)}{" "}
               <Link to="/settings/claude" className="underline underline-offset-2">
                 Settings → Claude
               </Link>

@@ -885,9 +885,30 @@ function WeeklyShareCard({
   );
 }
 
+/**
+ * The account's whole limit is used up, which the share can't prevent: Claude Code used
+ * elsewhere with the same account counts towards it too.
+ */
+function AccountFullNote({ budget }: { budget: WeeklyBudget }) {
+  const full = budget.accountFull!;
+  return (
+    <p className="text-xs text-destructive flex gap-1.5">
+      <TriangleAlert className="h-3.5 w-3.5 shrink-0 mt-px" />
+      <span>
+        The account's whole {full.window === "weekly" ? "weekly limit" : "limit for these hours"} is
+        used up, so the Build chat waits until {resetLabel(full.resetsAt)} ({ago(full.resetsAt)})
+        even if its share isn't. Claude Code used elsewhere with this account counts towards the
+        same limit; the share only keeps the chat from using it all.
+      </span>
+    </p>
+  );
+}
+
 function WeeklyShareStatus({ budget }: { budget: WeeklyBudget }) {
   if (budget.percent <= 0) {
-    return (
+    return budget.accountFull ? (
+      <AccountFullNote budget={budget} />
+    ) : (
       <p className="text-xs text-muted-foreground">
         No limit: the chat may use the whole weekly limit.
       </p>
@@ -911,11 +932,15 @@ function WeeklyShareStatus({ budget }: { budget: WeeklyBudget }) {
           style={{ width: `${used}%` }}
         />
       </div>
-      {budget.exhausted && (
-        <p className="text-xs text-destructive flex gap-1.5">
-          <TriangleAlert className="h-3.5 w-3.5 shrink-0 mt-px" />
-          Used up: messages in the Build chat wait until it resets.
-        </p>
+      {budget.accountFull ? (
+        <AccountFullNote budget={budget} />
+      ) : (
+        budget.exhausted && (
+          <p className="text-xs text-destructive flex gap-1.5">
+            <TriangleAlert className="h-3.5 w-3.5 shrink-0 mt-px" />
+            Used up: messages in the Build chat wait until it resets.
+          </p>
+        )
       )}
     </div>
   );

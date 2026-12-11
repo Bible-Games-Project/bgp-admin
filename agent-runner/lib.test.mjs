@@ -207,6 +207,19 @@ describe("readResult", () => {
       readResult({ result: { subtype: "error_max_turns", is_error: true }, code: 1 }).why,
     ).toContain("too many steps");
   });
+
+  test("the account's limit, with Claude's own words for which and when", () => {
+    // What the Build chat got on 2026-12-11 (a "success" result with is_error)
+    const hit = {
+      type: "result",
+      subtype: "success",
+      is_error: true,
+      result: "You've hit your weekly limit · resets Dec 14, 10pm (Europe/Madrid)",
+    };
+    const why = readResult({ result: hit, code: 1, stderr: "" }).why;
+    expect(why).toContain("used up its limit");
+    expect(why).toContain("Claude said: You've hit your weekly limit · resets Dec 14, 10pm");
+  });
 });
 
 test("usageFrom reads both windows", () => {

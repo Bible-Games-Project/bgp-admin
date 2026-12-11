@@ -385,13 +385,25 @@ export function BuildChat({
         )}
         {blocked === "budget" && (
           <div className="flex items-center justify-between gap-3 rounded-md border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-sm">
-            <span>
-              The Build chat has used its share of this week's Claude limit ({budget.percent}%). It
-              can go on {resetLabel(budget.resetsAt)}
-              {budget.resetsAt ? ` (${ago(budget.resetsAt)})` : ""}.
-            </span>
+            {budget.accountFull ? (
+              <span>
+                The Claude account has used all of its{" "}
+                {budget.accountFull.window === "weekly" ? "weekly limit" : "limit for these hours"},
+                not just the Build chat's share: Claude Code used elsewhere with the same account
+                counts too. It can go on {resetLabel(budget.accountFull.resetsAt)} (
+                {ago(budget.accountFull.resetsAt)}).
+              </span>
+            ) : (
+              <span>
+                The Build chat has used its share of this week's Claude limit ({budget.percent}%).
+                It can go on {resetLabel(budget.resetsAt)}
+                {budget.resetsAt ? ` (${ago(budget.resetsAt)})` : ""}.
+              </span>
+            )}
             <Button asChild size="sm" variant="outline" className="shrink-0">
-              <Link to="/settings/claude">Change the share</Link>
+              <Link to="/settings/claude">
+                {budget.accountFull ? "See the account" : "Change the share"}
+              </Link>
             </Button>
           </div>
         )}

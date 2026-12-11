@@ -17,7 +17,9 @@ import {
   accountFrom,
   agentSettingsFrom,
   AGENT_SETTING_KEYS,
+  accountLimitFailure,
   budgetExhaustedMessage,
+  withLimitReached,
   cleanEvent,
   currentWeeklyWindow,
   environmentFrom,
@@ -599,6 +601,11 @@ async function finishTurn(body: Record<string, unknown>) {
       : null;
   // What this message used of the weekly limit, for the chat's share (weeklyBudgetNow).
   const spend = turnWeeklySpend(usageBefore, usage);
+  // Stopped by the account's own limit (not the chat's share): said plainly, and the limit
+  // marked as used up so the next messages wait instead of failing the same way.
+  const limit =
+    status === "failed" ? accountLimitFailure(str(body.error, 2000), usage ?? usageBefore) : null;
+  const runnerUsage = limit ? withLimitReached(usage ?? usageBefore, limit.window) : usage;
   const sessionId = str(body.sessionId, 100);
   const now = iso(new Date());
   await Promise.all([
@@ -608,7 +615,10 @@ async function finishTurn(body: Record<string, unknown>) {
       .update({
         status,
         reply: str(body.reply, 40_000),
-        error: status === "done" ? null : (str(body.error, 2000) ?? "Something went wrong."),
+        error:
+          status === "done"
+            ? null
+            : (limit?.message ?? str(body.error, 2000) ?? "Something went wrong."),
         commits: Number.isInteger(body.commits) ? body.commits : 0,
         pushed_sha: /^[0-9a-f]{40}$/.test(String(body.pushedSha)) ? body.pushedSha : null,
         usage,
@@ -625,7 +635,7 @@ async function finishTurn(body: Record<string, unknown>) {
     // Whether the server is still busy with other messages, its next poll says
     db()
       .from("agent_runner")
-      .update({ last_seen_at: now, ...(usage ? { usage } : {}) })
+      .update({ last_seen_at: now, ...(runnerUsage ? { usage: runnerUsage } : {}) })
       .eq("id", "main"),
   ]);
   // A Videos message that planned reels (the weekly brief, or asked for), or a Build chat
