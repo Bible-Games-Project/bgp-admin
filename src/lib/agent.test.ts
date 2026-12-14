@@ -35,6 +35,9 @@ import {
   serviceKeyFrom,
   serviceKeyVerdict,
   sortOutTurns,
+  startableTurns,
+  limitBackAt,
+  waitingForLimitLabel,
   turnWeeklySpend,
   usageIsStale,
   weeklyBudgetFrom,
@@ -682,5 +685,59 @@ describe("several messages at once", () => {
   test("takes nothing when the server has no room", () => {
     const pending = [turn("a", "running", "eden"), turn("b", "queued", "ascent")];
     expect(sortOutTurns(pending, ["a"], 0)).toEqual({ lost: [], candidates: [] });
+  });
+});
+
+describe("a queue for when the limit is used up", () => {
+  const queued = [
+    { id: "a", chat_id: "build-1" },
+    { id: "b", chat_id: "ruben" },
+    { id: "c", chat_id: "unknown" },
+  ];
+  const kinds = new Map([
+    ["build-1", "build"],
+    ["ruben", "assistant"],
+  ]);
+  const budget = (over: Partial<Parameters<typeof limitBackAt>[0]>) => ({
+    percent: 10,
+    spent: 3,
+    resetsAt: "2026-12-18T06:00:00.000Z",
+    exhausted: false,
+    accountFull: null,
+    ...over,
+  });
+
+  test("with room in the limit every queued message may start", () => {
+    expect(startableTurns(queued, kinds, false).map((t) => t.id)).toEqual(["a", "b", "c"]);
+  });
+
+  test("with the limit used up the Build chat's wait, and the others go on to fail", () => {
+    expect(startableTurns(queued, kinds, true).map((t) => t.id)).toEqual(["b"]);
+  });
+
+  test("it starts when the share's window resets", () => {
+    const b = budget({ spent: 10, exhausted: true });
+    expect(limitBackAt(b)).toBe("2026-12-18T06:00:00.000Z");
+    expect(waitingForLimitLabel(b)).toBe(
+      `Queued: the Build chat's share is used up. It starts on its own ${resetLabel("2026-12-18T06:00:00.000Z")}.`,
+    );
+  });
+
+  test("it starts when the account's limit resets, or the later of the two", () => {
+    const full = { window: "fiveHour" as const, resetsAt: "2026-12-14T13:00:00.000Z" };
+    expect(limitBackAt(budget({ exhausted: true, accountFull: full }))).toBe(full.resetsAt);
+    expect(limitBackAt(budget({ spent: 12, exhausted: true, accountFull: full }))).toBe(
+      "2026-12-18T06:00:00.000Z",
+    );
+    expect(waitingForLimitLabel(budget({ exhausted: true, accountFull: full }))).toContain(
+      "the Claude account's limit is used up",
+    );
+  });
+
+  test("without a reset time it says so plainly", () => {
+    expect(limitBackAt(budget({ percent: 0, resetsAt: null }))).toBeNull();
+    expect(waitingForLimitLabel(budget({ percent: 0, resetsAt: null, exhausted: true }))).toContain(
+      "when the limit resets",
+    );
   });
 });

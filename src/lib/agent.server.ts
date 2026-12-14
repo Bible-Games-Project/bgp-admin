@@ -26,7 +26,9 @@ import {
   isDeployKey,
   sameSecret,
   sortOutTurns,
+  startableTurns,
   turnWeeklySpend,
+  WAITS_FOR_LIMIT,
   weeklyBudgetFrom,
   windowSpent,
   type AgentUsage,
@@ -237,7 +239,7 @@ async function nextWork(body: Record<string, unknown>) {
       .in("id", lost)
       .eq("status", "running");
   }
-  for (const turn of candidates) {
+  for (const turn of await startableNow(candidates, now)) {
     const job = await claimTurn(turn, now);
     if (job) return { turn: job };
   }
@@ -350,6 +352,32 @@ async function usageReport(body: Record<string, unknown>) {
   return { ok: true };
 }
 
+/**
+ * The queued messages that may start now. With the share or the account's limit used up,
+ * the Build chat's stay queued until it comes back (startableTurns), and nothing is asked
+ * of the database while nothing is queued.
+ */
+async function startableNow<T extends { chat_id: string }>(candidates: T[], now: Date) {
+  if (!candidates.length) return candidates;
+  const [{ data: settingRows }, { data: runner }] = await Promise.all([
+    db().from("app_settings").select("key, value").in("key", AGENT_SETTING_KEYS),
+    db().from("agent_runner").select("usage").eq("id", "main").maybeSingle(),
+  ]);
+  const settings = agentSettingsFrom(settingRows ?? []);
+  const budget = await weeklyBudgetNow(settings.weeklyBudgetPercent, runner?.usage ?? null, now, {
+    finishedOnly: true,
+  });
+  if (!budget.exhausted) return candidates;
+  const { data: chats } = await db()
+    .from("agent_chats")
+    .select("id, kind")
+    .in("id", [...new Set(candidates.map((t) => t.chat_id))]);
+  const kinds = new Map<string, string | null>(
+    ((chats ?? []) as { id: string; kind: string | null }[]).map((c) => [c.id, c.kind]),
+  );
+  return startableTurns(candidates, kinds, true);
+}
+
 /** Marks a queued turn as running and describes it for the server. Null if it can't run. */
 async function claimTurn(turn: any, now: Date) {
   const { data: claimed } = await db()
@@ -392,11 +420,22 @@ async function claimTurn(turn: any, now: Date) {
       }
     : null;
   const settings = agentSettingsFrom(settingRows ?? []);
-  // Queued before the share ran out (another game's message used the rest): not started.
+  // The share ran out since the poll looked (another game's message used the rest): not
+  // started. A Build chat message goes back to the queue and starts when the limit is back.
   const budget = await weeklyBudgetNow(settings.weeklyBudgetPercent, runner?.usage ?? null, now, {
     finishedOnly: true,
   });
-  if (budget.exhausted) return fail(budgetExhaustedMessage(budget));
+  if (budget.exhausted) {
+    if (chat?.kind && WAITS_FOR_LIMIT.includes(chat.kind)) {
+      await db()
+        .from("agent_turns")
+        .update({ status: "queued", started_at: null })
+        .eq("id", turn.id)
+        .eq("status", "running");
+      return null;
+    }
+    return fail(budgetExhaustedMessage(budget));
+  }
 
   // A Store tab translation (store-translate.ts) or screenshot design (store-screenshots.ts):
   // the server runs it like one of Ruben's messages (no repository), but in a new session

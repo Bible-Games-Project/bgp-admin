@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { formatDistanceToNowStrict } from "date-fns";
 import {
   ArrowUp,
+  Clock,
   GitCommitHorizontal,
   Loader2,
   Mic,
@@ -18,6 +19,7 @@ import {
   MAX_PROMPT_CHARS,
   isActiveTurn,
   resetLabel,
+  waitingForLimitLabel,
   type AgentAccount,
   type AgentEvent,
   type BuildAttachment,
@@ -73,12 +75,15 @@ const TurnView = memo(function TurnView({
   repo,
   waitingFor,
   runnerOnline,
+  waitingForLimit,
   onOpenAttachment,
 }: {
   turn: BuildTurn;
   repo: string | null;
   waitingFor: string | null;
   runnerOnline: boolean;
+  /** The limit is used up: a queued message waits for it, and this says until when. */
+  waitingForLimit: string | null;
   onOpenAttachment: (attachment: BuildAttachment) => void;
 }) {
   const parts = segments(turn.events);
@@ -111,7 +116,13 @@ const TurnView = memo(function TurnView({
         )}
         {!hasText && turn.reply && turn.status === "done" && <Markdown text={turn.reply} />}
 
-        {turn.status === "queued" && (
+        {turn.status === "queued" && waitingForLimit && (
+          <p className="text-xs text-muted-foreground flex items-center gap-1.5">
+            <Clock className="h-3 w-3 shrink-0" />
+            {waitingForLimit}
+          </p>
+        )}
+        {turn.status === "queued" && !waitingForLimit && (
           <p className="text-xs text-muted-foreground flex items-center gap-1.5">
             <Loader2 className="h-3 w-3 animate-spin" />
             {!runnerOnline
@@ -248,13 +259,9 @@ export function BuildChat({
     box.style.height = `${Math.min(box.scrollHeight, 200)}px`;
   }, [draft]);
 
-  const blocked = !account
-    ? "none"
-    : account.rejectedAt
-      ? "rejected"
-      : budget.exhausted
-        ? "budget"
-        : null;
+  // With the limit used up nothing is blocked: a message waits in the queue (the notice says so).
+  const blocked = !account ? "none" : account.rejectedAt ? "rejected" : null;
+  const waitingForLimit = budget.exhausted ? waitingForLimitLabel(budget) : null;
   const canAttach = !blocked && !active;
   const canSend =
     !blocked &&
@@ -364,6 +371,7 @@ export function BuildChat({
               repo={repo}
               waitingFor={waitingFor}
               runnerOnline={runner.online}
+              waitingForLimit={turn.status === "queued" ? waitingForLimit : null}
               onOpenAttachment={openAttachment}
             />
           ))
@@ -371,7 +379,7 @@ export function BuildChat({
       </div>
 
       <div className="border-t border-border p-3 space-y-2">
-        {blocked && blocked !== "budget" && (
+        {blocked && (
           <div className="flex items-center justify-between gap-3 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm">
             <span>
               {blocked === "none"
@@ -383,7 +391,7 @@ export function BuildChat({
             </Button>
           </div>
         )}
-        {blocked === "budget" && (
+        {!blocked && budget.exhausted && (
           <div className="flex items-center justify-between gap-3 rounded-md border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-sm">
             {budget.accountFull ? (
               <span>
@@ -391,13 +399,15 @@ export function BuildChat({
                 {budget.accountFull.window === "weekly" ? "weekly limit" : "limit for these hours"},
                 not just the Build chat's share: Claude Code used elsewhere with the same account
                 counts too. It can go on {resetLabel(budget.accountFull.resetsAt)} (
-                {ago(budget.accountFull.resetsAt)}).
+                {ago(budget.accountFull.resetsAt)}). You can still send a message: it waits in the
+                queue and starts on its own then.
               </span>
             ) : (
               <span>
                 The Build chat has used its share of this week's Claude limit ({budget.percent}%).
                 It can go on {resetLabel(budget.resetsAt)}
-                {budget.resetsAt ? ` (${ago(budget.resetsAt)})` : ""}.
+                {budget.resetsAt ? ` (${ago(budget.resetsAt)})` : ""}. You can still send a message:
+                it waits in the queue and starts on its own then.
               </span>
             )}
             <Button asChild size="sm" variant="outline" className="shrink-0">
@@ -467,13 +477,15 @@ export function BuildChat({
             }}
             rows={1}
             placeholder={
-              active
-                ? "Claude is working…"
-                : dictation.listening
-                  ? "Listening…"
-                  : attachments.pending.length
-                    ? "Tell Claude what to do with the files…"
-                    : "Tell Claude what to change…"
+              active?.status === "queued" && waitingForLimit
+                ? "Your message is queued for when the limit comes back…"
+                : active
+                  ? "Claude is working…"
+                  : dictation.listening
+                    ? "Listening…"
+                    : attachments.pending.length
+                      ? "Tell Claude what to do with the files…"
+                      : "Tell Claude what to change…"
             }
             disabled={Boolean(blocked)}
             className="min-h-[40px] max-h-[200px] resize-none"
@@ -527,7 +539,7 @@ export function BuildChat({
             {MAX_PROMPT_CHARS.toLocaleString("en")}.
           </p>
         )}
-        {!blocked && budget.percent > 0 && budget.resetsAt && (
+        {!blocked && !budget.exhausted && budget.percent > 0 && budget.resetsAt && (
           <p className="text-[11px] text-muted-foreground">
             Weekly share of the Claude limit: {budget.spent}% of {budget.percent}% used · resets{" "}
             {ago(budget.resetsAt)}

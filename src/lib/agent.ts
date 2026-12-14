@@ -256,6 +256,53 @@ export function budgetExhaustedMessage(budget: WeeklyBudget) {
   return `The Build chat has used its share of the Claude account's weekly limit (${budget.percent}% of it), so it waits until ${resetLabel(budget.resetsAt)}. The share is set in Settings → Claude.`;
 }
 
+// --- A queue for when the limit is used up -------------------------------------------------
+//
+// A Build chat message sent while the share (or the account's limit) is used up isn't
+// refused: it stays queued and starts on its own when the limit comes back, so a task can be
+// left for later. Other chats (Ruben, translations, videos) still fail at once, as before:
+// someone is waiting on their answer now.
+
+/** The kinds of chat whose messages wait for the limit instead of failing. */
+export const WAITS_FOR_LIMIT: readonly string[] = ["build"];
+
+/**
+ * Of the queued messages a poll may start, those that start now: all of them while there's
+ * room in the limit; with it used up, the Build chat's wait (the others go on and fail).
+ * `kinds` is each chat's kind, by id; a chat it doesn't know waits, to be safe.
+ */
+export function startableTurns<T extends { chat_id: string }>(
+  candidates: T[],
+  kinds: ReadonlyMap<string, string | null>,
+  exhausted: boolean,
+): T[] {
+  if (!exhausted) return candidates;
+  return candidates.filter((t) => {
+    const kind = kinds.get(t.chat_id);
+    return kind != null && !WAITS_FOR_LIMIT.includes(kind);
+  });
+}
+
+/**
+ * When a message waiting for the limit can start: when the account's limit resets, or the
+ * Build chat's weekly window does, whichever is later of those that ran out. Null if unknown.
+ */
+export function limitBackAt(budget: WeeklyBudget): string | null {
+  const shareOut = budget.percent > 0 && budget.resetsAt !== null && budget.spent >= budget.percent;
+  const times = [budget.accountFull?.resetsAt, shareOut ? budget.resetsAt : null].filter(
+    (t): t is string => Boolean(t),
+  );
+  if (!times.length) return null;
+  return times.reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a));
+}
+
+/** What a message waiting for the limit says in the chat. */
+export function waitingForLimitLabel(budget: WeeklyBudget) {
+  const at = limitBackAt(budget);
+  const what = budget.accountFull ? "the Claude account's limit" : "the Build chat's share";
+  return `Queued: ${what} is used up. It starts on its own ${at ? resetLabel(at) : "when the limit resets"}.`;
+}
+
 /** The same, in one short line for a small notice (Ruben, Videos). */
 export function budgetExhaustedShort(budget: WeeklyBudget) {
   const full = budget.accountFull;

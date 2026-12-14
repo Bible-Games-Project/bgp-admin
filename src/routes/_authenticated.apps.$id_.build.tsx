@@ -199,7 +199,10 @@ function BuildPage() {
   const send = useMutation({
     mutationFn: ({ prompt, attachmentIds = [] }: { prompt: string; attachmentIds?: string[] }) =>
       sendFn({ data: { appId: id, prompt, attachmentIds } }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: chatKey }),
+    onSuccess: (result) => {
+      if (result.waitsForLimit) toast.info(result.waitsForLimit, { duration: 10_000 });
+      return qc.invalidateQueries({ queryKey: chatKey });
+    },
     onError: (e: Error) => toast.error(e.message, { duration: 10_000 }),
   });
   const upload = (file: File, thumbnail: string | null) => {

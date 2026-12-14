@@ -37,7 +37,7 @@ import {
   agentSettingsFrom,
   attachmentProblem,
   attachmentType,
-  budgetExhaustedMessage,
+  waitingForLimitLabel,
   bringBranchResult,
   environmentFrom,
   isActiveTurn,
@@ -815,8 +815,9 @@ export const sendBuildMessage = createServerFn({ method: "POST" })
       throw new Error(
         "Claude no longer accepts the linked account. Link it again in Settings → Claude.",
       );
+    // With the share or the account's limit used up, the message isn't refused: it waits in
+    // the queue and starts on its own when the limit comes back (the poll's startableNow).
     const budget = await weeklyBudgetNow(settings.weeklyBudgetPercent, usage);
-    if (budget.exhausted) throw new Error(budgetExhaustedMessage(budget));
 
     const attachmentIds = [...new Set(data.attachmentIds ?? [])];
     if (attachmentIds.length) {
@@ -860,12 +861,16 @@ export const sendBuildMessage = createServerFn({ method: "POST" })
 
     const { data: busy } = await admin()
       .from("agent_turns")
-      .select("id")
+      .select("id, status")
       .eq("chat_id", chat.id)
       .in("status", ["queued", "running"])
       .limit(1);
     if (busy?.length)
-      throw new Error("Claude is still on your last message. Wait for it, or press Stop.");
+      throw new Error(
+        busy[0].status === "queued" && budget.exhausted
+          ? "Your last message is already queued for when the limit comes back. Add to it then, or press Stop and send one message with everything."
+          : "Claude is still on your last message. Wait for it, or press Stop.",
+      );
 
     const { data: turn, error } = await admin()
       .from("agent_turns")
@@ -888,7 +893,11 @@ export const sendBuildMessage = createServerFn({ method: "POST" })
       if (linkError) throw new Error(linkError.message);
     }
     await Promise.all([keepRunnerWatching(), dropStaleAttachments(app.id).catch(() => {})]);
-    return { turnId: turn.id as string };
+    return {
+      turnId: turn.id as string,
+      /** When it waits for the limit, what the chat says about it. */
+      waitsForLimit: budget.exhausted ? waitingForLimitLabel(budget) : null,
+    };
   });
 
 /** Stop: a queued message never starts; a running one is stopped by the build server. */
