@@ -26,7 +26,6 @@ import {
   getBuildChat,
   sendBuildMessage,
   stopBuildTurn,
-  uploadBuildAttachment,
 } from "@/lib/agent.functions";
 import {
   MAX_PROMPT_CHARS,
@@ -35,6 +34,7 @@ import {
   type BuildAttachment,
 } from "@/lib/agent";
 import { BuildChat } from "@/components/build/BuildChat";
+import { useAttachmentUpload } from "@/components/build/Attachments";
 import { listApps } from "@/lib/apps.functions";
 import { isCurrentUserAdmin } from "@/lib/deploy.functions";
 import { getVideoChat, newVideoChat, sendVideoMessage } from "@/lib/videos.functions";
@@ -201,7 +201,6 @@ function BuildVideoChat({
   const qc = useQueryClient();
   const sendFn = useServerFn(sendBuildMessage);
   const stopFn = useServerFn(stopBuildTurn);
-  const uploadFn = useServerFn(uploadBuildAttachment);
   const attachmentUrlFn = useServerFn(getBuildAttachmentUrl);
   const chatKey = ["build-chat", appId];
 
@@ -216,13 +215,7 @@ function BuildVideoChat({
     onSuccess: () => qc.invalidateQueries({ queryKey: chatKey }),
     onError: (e: Error) => toast.error(e.message),
   });
-  const upload = (file: File, thumbnail: string | null) => {
-    const form = new FormData();
-    form.set("appId", appId);
-    form.set("file", file);
-    if (thumbnail) form.set("thumbnail", thumbnail);
-    return uploadFn({ data: form });
-  };
+  const upload = useAttachmentUpload(appId);
   // The tab opens from the click and gets the link when it arrives (no pop-up block).
   const openAttachment = async (attachment: BuildAttachment) => {
     const tab = window.open("", "_blank");

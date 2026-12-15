@@ -10,6 +10,8 @@ import {
   strayBranchFrom,
   agentSettingsFrom,
   attachmentKind,
+  attachmentMaxBytes,
+  ATTACHMENT_ACCEPT,
   attachmentProblem,
   attachmentType,
   accountFullFrom,
@@ -276,6 +278,14 @@ describe("attachments", () => {
     expect(attachmentType("jump.WAV")).toBe("audio/wav");
     expect(attachmentKind("audio/mpeg")).toBe("audio");
     expect(attachmentKind("image/png")).toBe("image");
+    expect(attachmentType("IMG_4021.MOV")).toBe("video/quicktime");
+    expect(attachmentType("clip.mp4")).toBe("video/mp4");
+    expect(attachmentType("clip.webm")).toBe("video/webm");
+    expect(attachmentKind("video/quicktime")).toBe("video");
+    expect(attachmentMaxBytes("video/mp4")).toBe(50 * 1024 * 1024);
+    expect(attachmentMaxBytes("image/png")).toBe(20 * 1024 * 1024);
+    expect(ATTACHMENT_ACCEPT).toContain(".mov");
+    expect(ATTACHMENT_ACCEPT).toContain("video/quicktime");
     expect(attachmentType("photo.heic")).toBeNull();
     expect(attachmentType("archive.zip")).toBeNull();
     expect(attachmentType("noext")).toBeNull();
@@ -286,6 +296,11 @@ describe("attachments", () => {
     expect(attachmentProblem({ name: "big.pdf", size: 30 * 1024 * 1024 })).toContain("20 MB");
     expect(attachmentProblem({ name: "empty.txt", size: 0 })).toContain("empty");
     expect(attachmentProblem({ name: "ok.jpg", size: 1000 })).toBeNull();
+    expect(attachmentProblem({ name: "IMG_4021.MOV", size: 30 * 1024 * 1024 })).toBeNull();
+    expect(attachmentProblem({ name: "long.mov", size: 80 * 1024 * 1024 })).toContain(
+      "a video can be 50 MB at most",
+    );
+    expect(attachmentProblem({ name: "photo.heic", size: 10 })).toContain("videos (MP4, MOV");
   });
 
   test("safe file names keep the extension", () => {

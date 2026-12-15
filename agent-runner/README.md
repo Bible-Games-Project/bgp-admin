@@ -65,12 +65,16 @@ about pushing, deploy polling and Artifacts. Everything else in the game's AGENT
 
 ### Attached files
 
-A message can carry files (photos, PDFs, text files; up to 8, 20 MB each). The console keeps them in
-Storage (bucket `agent-attachments`) and hands the turn a signed link to each. Before Claude starts,
+A message can carry files (photos, PDFs, text files and sounds of up to 20 MB, videos of up to
+50 MB; up to 8). The browser uploads them straight to Storage (bucket `agent-attachments`) through a
+signed upload link, and the console hands the turn a signed link to each. Before Claude starts,
 the server fetches them into `/var/lib/bgp-agent/attachments/<chat id>/`, which Claude's container
 sees as `/attachments` (read-only), and the message ends with the list of them. Claude Code's Read
-tool shows it images and PDFs. Files from earlier messages of the same chat stay in the folder; a
-chat's folder untouched for two months is dropped.
+tool shows it images and PDFs. For a video, the server first takes 8 stills from across it with
+ffmpeg, in a container of the agent image with no network, into `<video>.stills/` next to it, and
+the message lists them; Claude converts a video with the image's ffmpeg to use it in a game. Files
+from earlier messages of the same chat stay in the folder; a chat's folder untouched for two months
+is dropped.
 
 ### Games first made in Lovable
 

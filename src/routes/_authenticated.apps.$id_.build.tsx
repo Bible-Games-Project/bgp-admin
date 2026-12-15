@@ -16,7 +16,6 @@ import {
   sendBuildMessage,
   stopBuildTurn,
   turnOnBuildPreview,
-  uploadBuildAttachment,
 } from "@/lib/agent.functions";
 import { checkPreviewDeployWorkflow } from "@/lib/capacitor.functions";
 import {
@@ -32,6 +31,7 @@ import {
 } from "@/lib/agent";
 import { BranchNotice } from "@/components/build/BranchNotice";
 import { BuildChat } from "@/components/build/BuildChat";
+import { useAttachmentUpload } from "@/components/build/Attachments";
 import { BuildPreview, type PreviewDeploy } from "@/components/build/BuildPreview";
 import { SplitHandle, useChatWidth } from "@/components/build/Split";
 import { Button } from "@/components/ui/button";
@@ -96,7 +96,6 @@ function BuildPage() {
   const sendFn = useServerFn(sendBuildMessage);
   const stopFn = useServerFn(stopBuildTurn);
   const newChatFn = useServerFn(newBuildChat);
-  const uploadFn = useServerFn(uploadBuildAttachment);
   const attachmentUrlFn = useServerFn(getBuildAttachmentUrl);
   const turnOnFn = useServerFn(turnOnBuildPreview);
   const branchesFn = useServerFn(getStrayBranches);
@@ -205,13 +204,7 @@ function BuildPage() {
     },
     onError: (e: Error) => toast.error(e.message, { duration: 10_000 }),
   });
-  const upload = (file: File, thumbnail: string | null) => {
-    const form = new FormData();
-    form.set("appId", id);
-    form.set("file", file);
-    if (thumbnail) form.set("thumbnail", thumbnail);
-    return uploadFn({ data: form });
-  };
+  const upload = useAttachmentUpload(id);
   // The tab opens at once, from the click, and gets the link when it arrives: a tab opened
   // after waiting is what browsers block as a pop-up.
   const openAttachment = async (attachment: BuildAttachment) => {

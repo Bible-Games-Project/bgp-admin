@@ -5,6 +5,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -41,6 +42,8 @@ import {
   pingArgs,
   plainText,
   promptWithAttachments,
+  videoStillsDir,
+  videoStillsScript,
   protectedPaths,
   readResult,
   replaceFile,
@@ -325,6 +328,73 @@ describe("attachments", () => {
     ).toContain(
       "- /attachments/theme.mp3 (sound: you can't listen to it; copy it into the repository",
     );
+  });
+
+  test("a video comes with its stills, or says it has none", () => {
+    const withStills = promptWithAttachments("Fix this", [
+      {
+        name: "bug.mov",
+        contentType: "video/quicktime",
+        size: 12 * 1024 * 1024,
+        stills: ["still-01.jpg", "still-02.jpg"],
+      },
+    ]);
+    expect(withStills).toContain(
+      "- /attachments/bug.mov (video: you can't watch it, but 2 stills from across it are in /attachments/bug.mov.stills/ (still-01.jpg, still-02.jpg); look at them with the Read tool, 12 MB)",
+    );
+    expect(
+      promptWithAttachments("x", [{ name: "a.webm", contentType: "video/webm", size: 10 }]),
+    ).toContain("no stills could be taken");
+    expect(systemPrompt(job)).toContain("H.264 MP4");
+  });
+
+  const hasFfmpeg = (() => {
+    try {
+      execFileSync("ffmpeg", ["-version"], { stdio: "ignore" });
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+  test.skipIf(!hasFfmpeg)("the stills script takes stills from a phone's portrait video", () => {
+    const dir = mkdtempSync(join(tmpdir(), "stills-"));
+    try {
+      // A 3-second portrait clip with an awkward name
+      execFileSync("ffmpeg", [
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc=size=1080x1920:rate=30:duration=3",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        join(dir, "my clip.mov"),
+      ]);
+      const out = videoStillsDir("my clip.mov");
+      execFileSync("sh", ["-c", videoStillsScript(), "stills", "my clip.mov", out], { cwd: dir });
+      const stills = readdirSync(join(dir, out)).sort();
+      expect(stills.length).toBe(8);
+      expect(stills[0]).toBe("still-01.jpg");
+      const size = execFileSync("ffprobe", [
+        "-v",
+        "error",
+        "-select_streams",
+        "v:0",
+        "-show_entries",
+        "stream=width,height",
+        "-of",
+        "csv=p=0",
+        join(dir, out, stills[0]),
+      ])
+        .toString()
+        .trim();
+      expect(size).toBe("540,960");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("file names are safe and unique", () => {

@@ -48,7 +48,7 @@ export function systemPrompt(job) {
           "- Before you finish a change, run the build (`bun run build`) and make sure it passes: if it fails, the preview doesn't update. Dependencies are already installed; if you add one, run `bun install`.",
         ]),
     ...browserNotes(job),
-    `- Files the person attaches to a message are in ${job.attachmentsDir ?? "/attachments"} (read-only; the message lists them). Read them with the Read tool: images and PDFs are shown to you. Files from earlier messages stay there. To use one in the game, copy it into the repository.`,
+    `- Files the person attaches to a message are in ${job.attachmentsDir ?? "/attachments"} (read-only; the message lists them). Read them with the Read tool: images and PDFs are shown to you. For a video, the message lists stills taken from it. Files from earlier messages stay there. To use one in the game, copy it into the repository; a video, converted with ffmpeg to an H.264 MP4 (\`ffmpeg -i in.mov -c:v libx264 -pix_fmt yuv420p -movflags +faststart -c:a aac out.mp4\`), as an iPhone's .mov often won't play in a browser.`,
     "- Each message is one step of an ongoing conversation, not the end of a working session: only update AGENTS.md when you learned something the next agent really needs.",
     "",
     "Talking to them: reply in the language of their message. Keep it short and plain, with no code unless they ask for it. Lead with what you did or found. If something can't be done, or you need a decision from them, say so and ask one clear question.",
@@ -99,24 +99,56 @@ export function formatBytes(bytes) {
   return `${Math.round((bytes / 1024 / 1024) * 10) / 10} MB`;
 }
 
+// --- Videos -------------------------------------------------------------------------------------
+
+/** How many stills are taken from an attached video, spread across it. */
+export const VIDEO_STILLS = 8;
+
+/** The folder, next to a video, its stills go in. */
+export function videoStillsDir(name) {
+  return `${name}.stills`;
+}
+
+/**
+ * A shell script (sh -c script stills <video> <folder>) that puts VIDEO_STILLS stills from
+ * across the video in the folder, as JPEGs no bigger than 960 px a side, turned the way the
+ * phone held it. The names come in as arguments, never inside the script.
+ */
+export function videoStillsScript(count = VIDEO_STILLS) {
+  return [
+    "set -e",
+    'd=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$1" || true)',
+    'case "$d" in ""|N/A) d=' + count + ";; esac",
+    'rm -rf "$2"',
+    'mkdir -p "$2"',
+    `ffmpeg -v error -nostdin -y -i "$1" -vf "fps=${count}/$d,scale='if(gt(iw,ih),min(960,iw),-2)':'if(gt(iw,ih),-2,min(960,ih))'" -frames:v ${count} -q:v 4 "$2/still-%02d.jpg"`,
+  ].join("\n");
+}
+
 /** The message with the files sent with it listed at the end, where Claude finds them. */
 export function promptWithAttachments(prompt, files, dir = "/attachments") {
   if (!files?.length) return prompt;
-  const kind = (type) =>
-    type?.startsWith("image/")
+  const video = (f) =>
+    f.stills?.length
+      ? `video: you can't watch it, but ${f.stills.length} stills from across it are in ${dir}/${videoStillsDir(f.name)}/ (${f.stills.join(", ")}); look at them with the Read tool`
+      : "video: you can't watch it, and no stills could be taken from it";
+  const kind = (f) =>
+    f.contentType?.startsWith("image/")
       ? "image"
-      : type === "application/pdf"
-        ? "PDF"
-        : type?.startsWith("audio/")
-          ? "sound: you can't listen to it; copy it into the repository to use it in the game"
-          : "text file";
+      : f.contentType?.startsWith("video/")
+        ? video(f)
+        : f.contentType === "application/pdf"
+          ? "PDF"
+          : f.contentType?.startsWith("audio/")
+            ? "sound: you can't listen to it; copy it into the repository to use it in the game"
+            : "text file";
   return [
     prompt,
     "",
     files.length === 1
       ? "Attached file (read it with the Read tool):"
       : "Attached files (read them with the Read tool):",
-    ...files.map((f) => `- ${dir}/${f.name} (${kind(f.contentType)}, ${formatBytes(f.size)})`),
+    ...files.map((f) => `- ${dir}/${f.name} (${kind(f)}, ${formatBytes(f.size)})`),
   ].join("\n");
 }
 

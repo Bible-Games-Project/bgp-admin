@@ -678,53 +678,93 @@ const attachmentView = (row: AttachmentRow): BuildAttachment => ({
   thumbnail: row.thumbnail ?? null,
 });
 
+const thumbnailInput = z
+  .string()
+  .max(60_000)
+  .regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/)
+  .nullish()
+  .catch(null);
+
 /**
- * A file to send with the next message: kept in Storage from now, tied to the message when
- * it's sent (sendBuildMessage). The form carries appId, file and, for an image, a small
- * thumbnail made in the browser for the chat to show.
+ * A file to send with the next message, step 1: where it goes in Storage and a link the
+ * browser uploads it to directly (a video can be 50 MB, too much to pass through the
+ * Worker). Step 2 is finishAttachmentUpload; then it's tied to the message when that's
+ * sent (sendBuildMessage). See useAttachmentUpload in components/build/Attachments.tsx.
  */
-export const uploadBuildAttachment = createServerFn({ method: "POST" })
+export const startAttachmentUpload = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) => {
-    if (!(input instanceof FormData)) throw new Error("Expected a form with the file.");
-    const appId = z.string().uuid().parse(input.get("appId"));
-    const file = input.get("file");
-    if (!(file instanceof File)) throw new Error("No file was sent.");
-    const thumbnail = input.get("thumbnail");
-    return {
-      appId,
-      file,
-      thumbnail:
-        typeof thumbnail === "string" &&
-        thumbnail.length <= 60_000 &&
-        /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(thumbnail)
-          ? thumbnail
-          : null,
-    };
-  })
+  .inputValidator((input) =>
+    z
+      .object({
+        appId: z.string().uuid(),
+        name: z.string().min(1).max(200),
+        size: z.number().int().nonnegative(),
+      })
+      .parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const { supabase } = context;
+    await assertAdmin(supabase, context.userId);
+    const { app, blocked } = await loadBuildApp(supabase, data.appId);
+    if (blocked) throw new Error(blocked);
+    const problem = attachmentProblem(data);
+    if (problem) throw new Error(problem);
+    const id = crypto.randomUUID();
+    const path = `${app.id}/${id}/${safeFileName(data.name)}`;
+    const { data: signed, error } = await admin()
+      .storage.from(ATTACHMENTS_BUCKET)
+      .createSignedUploadUrl(path);
+    if (error || !signed) throw new Error(`The file couldn't be kept: ${error?.message}`);
+    return { id, path, token: signed.token as string };
+  });
+
+/**
+ * Step 2: the browser has uploaded the file; it's kept for the next message (with, for an
+ * image or a video, a small picture made in the browser for the chat to show).
+ */
+export const finishAttachmentUpload = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) =>
+    z
+      .object({
+        appId: z.string().uuid(),
+        id: z.string().uuid(),
+        name: z.string().min(1).max(200),
+        thumbnail: thumbnailInput,
+      })
+      .parse(input),
+  )
   .handler(async ({ data, context }): Promise<BuildAttachment> => {
     const { supabase } = context;
     await assertAdmin(supabase, context.userId);
     const { app, blocked } = await loadBuildApp(supabase, data.appId);
     if (blocked) throw new Error(blocked);
-    const problem = attachmentProblem(data.file);
-    if (problem) throw new Error(problem);
-    const contentType = attachmentType(data.file.name)!;
-    const name = safeFileName(data.file.name);
-    const id = crypto.randomUUID();
-    const storagePath = `${app.id}/${id}/${name}`;
-    const { error: uploadError } = await admin()
+    const contentType = attachmentType(data.name);
+    if (!contentType) throw new Error(attachmentProblem({ name: data.name, size: 1 })!);
+    const name = safeFileName(data.name);
+    const folder = `${app.id}/${data.id}`;
+    const storagePath = `${folder}/${name}`;
+    // What Storage really holds, not what the browser says it sent.
+    const { data: listed, error: listError } = await admin()
       .storage.from(ATTACHMENTS_BUCKET)
-      .upload(storagePath, await data.file.arrayBuffer(), { contentType, upsert: false });
-    if (uploadError) throw new Error(`The file couldn't be kept: ${uploadError.message}`);
+      .list(folder, { limit: 5 });
+    if (listError) throw new Error(listError.message);
+    const size = Number(
+      (listed ?? []).find((o: { name: string }) => o.name === name)?.metadata?.size ?? 0,
+    );
+    const problem = attachmentProblem({ name: data.name, size });
+    if (problem) {
+      await admin().storage.from(ATTACHMENTS_BUCKET).remove([storagePath]);
+      throw new Error(size ? problem : "The file didn't arrive. Attach it again.");
+    }
     const row = {
-      id,
+      id: data.id,
       app_id: app.id,
       name,
       content_type: contentType,
-      size: data.file.size,
+      size,
       storage_path: storagePath,
-      thumbnail: data.thumbnail,
+      thumbnail: data.thumbnail ?? null,
       created_by: context.userId,
     };
     const { error } = await admin().from("agent_attachments").insert(row);

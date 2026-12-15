@@ -95,7 +95,8 @@ const LOGS = join(CONFIG.state, "logs");
 // The files sent with the chats' messages, one folder per chat (see fetchAttachments).
 const ATTACHMENTS = join(CONFIG.state, "attachments");
 const ATTACHMENTS_MOUNT = "/attachments";
-const ATTACHMENT_MAX_BYTES = 20 * 1024 * 1024;
+// The console takes videos of up to 50 MB and other files of up to 20 MB.
+const ATTACHMENT_MAX_BYTES = 50 * 1024 * 1024;
 const KNOWN_HOSTS = join(CONFIG.state, ".ssh", "known_hosts");
 const LOGIN_CONTAINER = "bgp-agent-login";
 const CHECK_MODEL = "claude-haiku-5-5";
@@ -1089,7 +1090,7 @@ async function fetchAttachments(job, reporter) {
     if (!attachment.url) throw new Said(`The console gave no link to the attached file ${name}.`);
     let bytes;
     try {
-      const response = await fetch(attachment.url, { signal: AbortSignal.timeout(120_000) });
+      const response = await fetch(attachment.url, { signal: AbortSignal.timeout(300_000) });
       if (!response.ok) throw new Error(`it answered ${response.status}`);
       bytes = new Uint8Array(await response.arrayBuffer());
     } catch (error) {
@@ -1100,13 +1101,76 @@ async function fetchAttachments(job, reporter) {
     if (bytes.length > ATTACHMENT_MAX_BYTES)
       throw new Said(`The attached file ${name} is too big (${lib.formatBytes(bytes.length)}).`);
     writeFileSync(join(dir, name), bytes, { mode: 0o600 });
-    files.push({ name, contentType: attachment.contentType, size: bytes.length });
+    const stills = attachment.contentType?.startsWith("video/")
+      ? await videoStills(dir, name, reporter)
+      : undefined;
+    files.push({ name, contentType: attachment.contentType, size: bytes.length, stills });
   }
   return {
     dir,
     mount: CONFIG.sandbox === "docker" ? ATTACHMENTS_MOUNT : dir,
     files,
   };
+}
+
+/**
+ * Claude can't watch a video, but it can look at pictures: a few stills from across it, made
+ * with ffmpeg in the agent's image (no network), next to the video as <name>.stills/. The
+ * names of the stills, or none when they couldn't be made (the message goes on without).
+ */
+async function videoStills(dir, name, reporter) {
+  reporter.step(`Taking stills from ${name}`);
+  const out = lib.videoStillsDir(name);
+  const script = lib.videoStillsScript();
+  const { uid, gid } = userInfo();
+  const result =
+    CONFIG.sandbox === "docker"
+      ? await run(
+          "docker",
+          [
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "--memory",
+            "768m",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "--user",
+            `${uid}:${gid}`,
+            "-v",
+            `${dir}:/a`,
+            "-w",
+            "/a",
+            CONFIG.image,
+            "sh",
+            "-c",
+            script,
+            "stills",
+            name,
+            out,
+          ],
+          { allowFail: true, timeoutMs: 3 * 60_000 },
+        ).catch((error) => ({ code: 1, stderr: error.message }))
+      : await run("sh", ["-c", script, "stills", name, out], {
+          cwd: dir,
+          allowFail: true,
+          timeoutMs: 3 * 60_000,
+        }).catch((error) => ({ code: 1, stderr: error.message }));
+  const stills = existsSync(join(dir, out))
+    ? readdirSync(join(dir, out))
+        .filter((f) => f.endsWith(".jpg"))
+        .sort()
+    : [];
+  if (result.code !== 0 || !stills.length)
+    log(
+      `no stills from ${name}: ${String(result.stderr ?? "")
+        .trim()
+        .slice(-300)}`,
+    );
+  return stills.length ? stills : undefined;
 }
 
 /** Chats' attachment folders untouched for two months are dropped. */

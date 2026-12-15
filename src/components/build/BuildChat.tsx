@@ -345,7 +345,7 @@ export function BuildChat({
             <p className="text-sm text-muted-foreground max-w-sm">
               Write it as you'd tell a person, in any language. Claude changes the game's code and
               saves it to GitHub, and the preview updates about a minute later. You can attach
-              photos, PDFs and text files for it to look at.
+              photos, videos, PDFs and text files for it to look at.
             </p>
             <div className="flex flex-col gap-2 w-full max-w-sm pt-2">
               {EXAMPLES.map((example) => (
@@ -447,7 +447,7 @@ export function BuildChat({
             size="icon"
             variant="ghost"
             className="shrink-0"
-            title="Attach a photo, a PDF or a text file"
+            title="Attach a photo, a video, a PDF or a text file"
             aria-label="Attach a file"
             disabled={!canAttach}
             onClick={() => fileRef.current?.click()}

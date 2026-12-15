@@ -357,12 +357,16 @@ export function withLimitReached(
 // --- Attachments ----------------------------------------------------------------------------
 //
 // A message can carry files for Claude to look at: images and PDFs (which Claude Code's Read
-// tool shows Claude) and plain text, and sounds for the game (Claude can't listen to them,
-// but copies them into the repository). They go to Storage (bucket agent-attachments) and the
-// build server fetches them before Claude starts, into /attachments in Claude's container.
+// tool shows Claude) and plain text, sounds for the game (Claude can't listen to them,
+// but copies them into the repository) and videos (the build server takes stills from them
+// for Claude to look at). The browser uploads them straight to Storage (bucket
+// agent-attachments) through a signed link, and the build server fetches them before Claude
+// starts, into /attachments in Claude's container.
 
 export const ATTACHMENTS_BUCKET = "agent-attachments";
 export const ATTACHMENT_MAX_BYTES = 20 * 1024 * 1024;
+// Supabase's free plan takes no file over 50 MB; the bucket's own limit is the same.
+export const VIDEO_MAX_BYTES = 50 * 1024 * 1024;
 export const ATTACHMENTS_PER_MESSAGE = 8;
 
 const ATTACHMENT_TYPES: Record<string, string> = {
@@ -380,12 +384,17 @@ const ATTACHMENT_TYPES: Record<string, string> = {
   wav: "audio/wav",
   ogg: "audio/ogg",
   m4a: "audio/mp4",
+  mp4: "video/mp4",
+  mov: "video/quicktime",
+  m4v: "video/x-m4v",
+  webm: "video/webm",
 };
 
-/** For the file picker. */
-export const ATTACHMENT_ACCEPT = Object.keys(ATTACHMENT_TYPES)
-  .map((ext) => `.${ext}`)
-  .join(",");
+/** For the file picker: the extensions, and the types too (an iPhone offers its videos for those). */
+export const ATTACHMENT_ACCEPT = [
+  ...Object.keys(ATTACHMENT_TYPES).map((ext) => `.${ext}`),
+  ...new Set(Object.values(ATTACHMENT_TYPES)),
+].join(",");
 
 /**
  * The type a file is kept as, from its name (browsers often leave the type blank, and
@@ -396,20 +405,32 @@ export function attachmentType(name: string): string | null {
   return (ext && ATTACHMENT_TYPES[ext]) || null;
 }
 
-export function attachmentKind(contentType: string): "image" | "pdf" | "audio" | "text" {
+export type AttachmentKind = "image" | "pdf" | "audio" | "video" | "text";
+
+export function attachmentKind(contentType: string): AttachmentKind {
   if (contentType.startsWith("image/")) return "image";
+  if (contentType.startsWith("video/")) return "video";
   if (contentType.startsWith("audio/")) return "audio";
   if (contentType === "application/pdf") return "pdf";
   return "text";
 }
 
+/** The biggest file of that type that can be attached. */
+export function attachmentMaxBytes(contentType: string) {
+  return attachmentKind(contentType) === "video" ? VIDEO_MAX_BYTES : ATTACHMENT_MAX_BYTES;
+}
+
 /** Why a file can't be attached, in words for the person, or null when it can. */
 export function attachmentProblem(file: { name: string; size: number }): string | null {
-  if (!attachmentType(file.name)) {
-    return `${file.name}: only images (PNG, JPEG, GIF, WebP), PDFs, text files (TXT, MD, CSV, JSON) and sounds (MP3, WAV, OGG, M4A) can be attached.`;
+  const type = attachmentType(file.name);
+  if (!type) {
+    return `${file.name}: only images (PNG, JPEG, GIF, WebP), PDFs, text files (TXT, MD, CSV, JSON), sounds (MP3, WAV, OGG, M4A) and videos (MP4, MOV, M4V, WebM) can be attached.`;
   }
-  if (file.size > ATTACHMENT_MAX_BYTES) {
-    return `${file.name} is ${formatBytes(file.size)}; the most is ${formatBytes(ATTACHMENT_MAX_BYTES)}.`;
+  const max = attachmentMaxBytes(type);
+  if (file.size > max) {
+    return attachmentKind(type) === "video"
+      ? `${file.name} is ${formatBytes(file.size)}; a video can be ${formatBytes(max)} at most. Send a shorter clip, or export it at a lower quality.`
+      : `${file.name} is ${formatBytes(file.size)}; the most is ${formatBytes(max)}.`;
   }
   if (file.size === 0) return `${file.name} is empty.`;
   return null;

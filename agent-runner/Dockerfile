@@ -5,9 +5,10 @@ FROM oven/bun:1.4.4-debian AS bun
 
 FROM node:22.14.0-bookworm-slim
 ARG CLAUDE_CODE_VERSION=2.1.316
-# git for Claude's commits; ca-certificates for the npm registry and the Claude API
+# git for Claude's commits; ca-certificates for the npm registry and the Claude API; ffmpeg
+# for the videos people attach (the runner takes stills from them, Claude converts them)
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git ca-certificates \
+ && apt-get install -y --no-install-recommends git ca-certificates ffmpeg \
  && rm -rf /var/lib/apt/lists/*
 # The game repos build with bun, like their preview-deploy.yml on GitHub
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
