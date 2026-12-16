@@ -14,12 +14,29 @@ import {
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { MAX_FORMAT_CHARS, WEEKLY_BRIEF_LABEL, dayLabel } from "@/lib/video-reels";
+import {
+  DEFAULT_CHECK_WEEKDAY,
+  DEFAULT_DAYS_AHEAD,
+  MAX_DAYS_AHEAD,
+  MAX_FORMAT_CHARS,
+  MIN_DAYS_AHEAD,
+  WEEKDAYS,
+  briefLabel,
+  dayLabel,
+} from "@/lib/video-reels";
 import {
   getVideoReels,
-  planNextWeekNow,
+  makeReelsNow,
   saveVideoSettings,
   setReelStatus,
   type VideoReel,
@@ -27,15 +44,19 @@ import {
 import { cn } from "@/lib/utils";
 
 // The weekly reels of one game on the Videos page (src/lib/video-reels.ts): whether Claude
-// makes them every Sunday night (a web game's Build chat records the videos; other games get
-// a plan), the format it follows, and the reels, with their videos, to review.
+// makes them (a web game's Build chat records the videos; other games get a plan), how many
+// days ahead they're kept ready and the night that's checked, the format it follows, and the
+// reels, with their videos, to review.
+
+// The week as people here count it: from Monday (getUTCDay numbers, 0 is Sunday).
+const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0];
 
 export function WeeklyReels({ appId, appName }: { appId: string; appName: string }) {
   const qc = useQueryClient();
   const getFn = useServerFn(getVideoReels);
   const saveFn = useServerFn(saveVideoSettings);
   const statusFn = useServerFn(setReelStatus);
-  const planFn = useServerFn(planNextWeekNow);
+  const planFn = useServerFn(makeReelsNow);
   const key = ["video-reels", appId];
   const q = useQuery({
     queryKey: key,
@@ -45,20 +66,35 @@ export function WeeklyReels({ appId, appName }: { appId: string; appName: string
 
   const [weeklyReels, setWeeklyReels] = useState(false);
   const [format, setFormat] = useState("");
+  const [daysAhead, setDaysAhead] = useState(String(DEFAULT_DAYS_AHEAD));
+  const [checkWeekday, setCheckWeekday] = useState(DEFAULT_CHECK_WEEKDAY);
   const loaded = q.data?.settings;
   useEffect(() => {
     if (!loaded) return;
     setWeeklyReels(loaded.weeklyReels);
     setFormat(loaded.format);
-  }, [loaded?.weeklyReels, loaded?.format]);
-  const changed = loaded && (loaded.weeklyReels !== weeklyReels || loaded.format !== format.trim());
+    setDaysAhead(String(loaded.daysAhead));
+    setCheckWeekday(loaded.checkWeekday);
+  }, [loaded?.weeklyReels, loaded?.format, loaded?.daysAhead, loaded?.checkWeekday]);
+  const days = Number(daysAhead);
+  const daysValid = Number.isInteger(days) && days >= MIN_DAYS_AHEAD && days <= MAX_DAYS_AHEAD;
+  const changed =
+    loaded &&
+    (loaded.weeklyReels !== weeklyReels ||
+      loaded.format !== format.trim() ||
+      loaded.daysAhead !== days ||
+      loaded.checkWeekday !== checkWeekday);
+  const when = briefLabel(checkWeekday);
+  // What the description says: the saved settings, not the ones still being edited.
+  const savedWhen = briefLabel(loaded?.checkWeekday ?? DEFAULT_CHECK_WEEKDAY);
 
   const save = useMutation({
-    mutationFn: () => saveFn({ data: { appId, weeklyReels, format } }),
+    mutationFn: () =>
+      saveFn({ data: { appId, weeklyReels, format, daysAhead: days, checkWeekday } }),
     onSuccess: () => {
       toast.success(
         weeklyReels
-          ? `Saved. Claude will ${inBuild ? "make" : "plan"} ${appName}'s reels ${WEEKLY_BRIEF_LABEL}.`
+          ? `Saved. ${when.replace(/^./, (c) => c.toUpperCase())}, Claude will ${inBuild ? "make" : "plan"} the reels ${appName} needs for the next ${days} days.`
           : "Saved.",
       );
       qc.invalidateQueries({ queryKey: key });
@@ -70,8 +106,8 @@ export function WeeklyReels({ appId, appName }: { appId: string; appName: string
     onSuccess: () => {
       toast.success(
         inBuild
-          ? `Sent to ${appName}'s Build chat, above. Claude is making next week's videos; they'll show here when it ends.`
-          : "Sent. Claude is planning next week's reels in the conversation above.",
+          ? `Sent to ${appName}'s Build chat, above. Claude is making the videos for the next ${loaded?.daysAhead ?? days} days; they'll show here when it ends.`
+          : `Sent. Claude is planning the reels for the next ${loaded?.daysAhead ?? days} days in the conversation above.`,
         { duration: 8_000 },
       );
       qc.invalidateQueries({ queryKey: ["video-chat", appId] });
@@ -98,17 +134,20 @@ export function WeeklyReels({ appId, appName }: { appId: string; appName: string
           <p className="text-sm text-muted-foreground">
             {inBuild ? (
               <>
-                {WEEKLY_BRIEF_LABEL.replace(/^./, (c) => c.toUpperCase())}, {appName}'s Build chat
-                makes next week's reels, one every other day, in your format: it records the game
-                and adds the text, the voice and the music, with the game's own tools. The videos
-                show here for you to review. Nothing is posted anywhere yet. A week that already has
-                reels scheduled (by you or by the Build chat) is left alone: you set the pace.
+                {savedWhen.replace(/^./, (c) => c.toUpperCase())}, {appName}'s Build chat checks how
+                far ahead its reels go and makes the ones missing to keep them ready for the next{" "}
+                {loaded?.daysAhead ?? DEFAULT_DAYS_AHEAD} days, one every other day after the last
+                one scheduled, in your format: it records the game and adds the text, the voice and
+                the music, with the game's own tools. The videos show here for you to review.
+                Nothing is posted anywhere yet. The reels you scheduled yourself are left alone: you
+                set the pace.
               </>
             ) : (
               <>
-                Claude plans next week's reels {WEEKLY_BRIEF_LABEL}, one every other day, in your
-                format. You review them here. This game has no repo in the console, so Claude writes
-                the reels but doesn't record them.
+                {savedWhen.replace(/^./, (c) => c.toUpperCase())}, Claude plans the reels missing to
+                keep them ready for the next {loaded?.daysAhead ?? DEFAULT_DAYS_AHEAD} days, one
+                every other day, in your format. You review them here. This game has no repo in the
+                console, so Claude writes the reels but doesn't record them.
               </>
             )}
           </p>
@@ -123,8 +162,40 @@ export function WeeklyReels({ appId, appName }: { appId: string; appName: string
         <>
           <label className="flex items-center gap-3 text-sm">
             <Switch checked={weeklyReels} onCheckedChange={setWeeklyReels} />
-            {inBuild ? "Make" : "Plan"} {appName}'s reels {WEEKLY_BRIEF_LABEL}
+            {inBuild ? "Make" : "Plan"} {appName}'s reels on their own
           </label>
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <span>Keep reels ready for the next</span>
+            <Input
+              type="number"
+              inputMode="numeric"
+              min={MIN_DAYS_AHEAD}
+              max={MAX_DAYS_AHEAD}
+              value={daysAhead}
+              onChange={(e) => setDaysAhead(e.target.value)}
+              aria-label="Days ahead"
+              aria-invalid={!daysValid}
+              className={cn("h-8 w-16", !daysValid && "border-destructive")}
+            />
+            <span>days, checking</span>
+            <Select value={String(checkWeekday)} onValueChange={(v) => setCheckWeekday(Number(v))}>
+              <SelectTrigger className="h-8 w-[170px]" aria-label="Night of the week">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {WEEK_ORDER.map((d) => (
+                  <SelectItem key={d} value={String(d)}>
+                    {briefLabel(d)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          {!daysValid && (
+            <p className="text-xs text-destructive">
+              Between {MIN_DAYS_AHEAD} and {MAX_DAYS_AHEAD} days.
+            </p>
+          )}
           <div className="space-y-1.5">
             <p className="text-sm font-medium">Reel format</p>
             <Textarea
@@ -140,7 +211,11 @@ export function WeeklyReels({ appId, appName }: { appId: string; appName: string
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" disabled={!changed || save.isPending} onClick={() => save.mutate()}>
+            <Button
+              size="sm"
+              disabled={!changed || !daysValid || save.isPending}
+              onClick={() => save.mutate()}
+            >
               {save.isPending && <Loader2 className="h-4 w-4 animate-spin" />} Save
             </Button>
             <Button
@@ -151,8 +226,8 @@ export function WeeklyReels({ appId, appName }: { appId: string; appName: string
               onClick={() => plan.mutate()}
               title={
                 inBuild
-                  ? "Send the brief to the Build chat now, without waiting for Sunday"
-                  : "Ask Claude for next week's reels now, without waiting for Sunday"
+                  ? `Send the brief to the Build chat now, without waiting for ${WEEKDAYS[loaded?.checkWeekday ?? DEFAULT_CHECK_WEEKDAY]}`
+                  : `Ask Claude for the missing reels now, without waiting for ${WEEKDAYS[loaded?.checkWeekday ?? DEFAULT_CHECK_WEEKDAY]}`
               }
             >
               {plan.isPending ? (
@@ -160,7 +235,7 @@ export function WeeklyReels({ appId, appName }: { appId: string; appName: string
               ) : (
                 <Sparkles className="h-4 w-4" />
               )}
-              {inBuild ? "Make next week now" : "Plan next week now"}
+              {inBuild ? "Make the reels now" : "Plan the reels now"}
             </Button>
           </div>
 
@@ -168,8 +243,8 @@ export function WeeklyReels({ appId, appName }: { appId: string; appName: string
             <p className="text-sm text-muted-foreground border-t border-border pt-3">
               No reels planned yet.{" "}
               {weeklyReels
-                ? `They'll show here after ${WEEKLY_BRIEF_LABEL.replace("every ", "")}.`
-                : `Turn on the weekly reels, or press “${inBuild ? "Make" : "Plan"} next week now”.`}
+                ? `They'll show here after ${briefLabel(loaded?.checkWeekday ?? DEFAULT_CHECK_WEEKDAY).replace("every ", "")}.`
+                : `Turn on the weekly reels, or press “${inBuild ? "Make" : "Plan"} the reels now”.`}
             </p>
           ) : (
             weeks.map((week) => (

@@ -27,7 +27,13 @@ import { MAX_PROMPT_CHARS, budgetExhaustedMessage, isActiveTurn } from "@/lib/ag
 import { cleanContext } from "@/lib/assistant";
 import type { AssistantTurn } from "@/lib/assistant.functions";
 import { videoContext } from "@/lib/videos";
-import { MAX_FORMAT_CHARS, mondayOf, nextWeekOf } from "@/lib/video-reels";
+import {
+  MAX_DAYS_AHEAD,
+  MAX_FORMAT_CHARS,
+  MIN_DAYS_AHEAD,
+  mondayOf,
+  reelSchedule,
+} from "@/lib/video-reels";
 import { sendWeeklyBrief } from "@/lib/video-brief.server";
 import { lastCommentsBrief, sendCommentsBrief } from "@/lib/video-comments.server";
 import {
@@ -208,7 +214,7 @@ export const getVideoReels = createServerFn({ method: "GET" })
       await Promise.all([
         admin()
           .from("video_settings")
-          .select("weekly_reels, format, updated_at")
+          .select("weekly_reels, format, days_ahead, check_weekday, updated_at")
           .eq("app_id", data.appId)
           .maybeSingle(),
         admin()
@@ -229,8 +235,8 @@ export const getVideoReels = createServerFn({ method: "GET" })
       settings: {
         weeklyReels: Boolean(settings?.weekly_reels),
         format: (settings?.format as string | undefined) ?? "",
+        ...reelSchedule(settings),
       },
-      nextWeekOf: nextWeekOf(new Date()),
       // A web game's brief goes to its Build chat, which makes the videos (video-brief.server.ts).
       inBuildChat: Boolean(app && isWebGame(app) && !isSelfRepo(app.github_owner, app.github_repo)),
       reels: (reels ?? []) as VideoReel[],
@@ -252,7 +258,10 @@ export type VideoReel = {
   created_at: string;
 };
 
-/** Turns a game's weekly reels on or off, and sets the format Claude follows. */
+/**
+ * Turns a game's weekly reels on or off, and sets the format Claude follows, how many days
+ * ahead the reels are kept ready and the night the console checks.
+ */
 export const saveVideoSettings = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input) =>
@@ -266,6 +275,12 @@ export const saveVideoSettings = createServerFn({ method: "POST" })
             MAX_FORMAT_CHARS,
             `Keep it under ${MAX_FORMAT_CHARS.toLocaleString("en")} characters.`,
           ),
+        daysAhead: z
+          .number()
+          .int()
+          .min(MIN_DAYS_AHEAD, `At least ${MIN_DAYS_AHEAD} days ahead.`)
+          .max(MAX_DAYS_AHEAD, `At most ${MAX_DAYS_AHEAD} days ahead.`),
+        checkWeekday: z.number().int().min(0).max(6),
       })
       .parse(input),
   )
@@ -276,6 +291,8 @@ export const saveVideoSettings = createServerFn({ method: "POST" })
         app_id: data.appId,
         weekly_reels: data.weeklyReels,
         format: data.format,
+        days_ahead: data.daysAhead,
+        check_weekday: data.checkWeekday,
         updated_by: context.userId,
         updated_at: nowIso(),
       },
@@ -301,8 +318,8 @@ export const setReelStatus = createServerFn({ method: "POST" })
     return { ok: true };
   });
 
-/** Sends one game's weekly brief now, without waiting for Sunday. */
-export const planNextWeekNow = createServerFn({ method: "POST" })
+/** Sends one game's weekly brief now, without waiting for its night. */
+export const makeReelsNow = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input) => appInput.parse(input))
   .handler(async ({ data, context }) => {

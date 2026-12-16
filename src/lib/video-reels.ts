@@ -1,22 +1,60 @@
-// Weekly reels on the Videos page. Each game can have a weekly brief: on Sunday night the
-// console asks for next week's reels (one every other day) in the format the team set. A web
-// game's brief goes to its Build chat, which has the game's repo and its tools, so it records
-// the game and makes the videos (voice, music, text) and saves them in the repo; a game with
-// no repo gets it in its Videos conversation, which only writes the plan. Either way Claude
-// answers with a ```reels block that the console keeps as the week's reels (video_reels), with
-// a link to each video when there is one. The team reviews them on the page. Nothing is posted
-// anywhere yet: that waits for the scheduling tool the team picks.
+// Weekly reels on the Videos page. Each game can have a weekly brief: one night a week (the
+// team picks which) the console checks how far ahead the game's reels go, and asks for the
+// ones missing to keep them ready for the days ahead the team set (one every other day, after
+// the last one already scheduled), in the format the team set. A web game's brief goes to its
+// Build chat, which has the game's repo and its tools, so it records the game and makes the
+// videos (voice, music, text) and saves them in the repo; a game with no repo gets it in its
+// Videos conversation, which only writes the plan. Either way Claude answers with a ```reels
+// block that the console keeps as the reels (video_reels), with a link to each video when
+// there is one. The team reviews them on the page. Nothing is posted anywhere yet: that waits
+// for the scheduling tool the team picks.
 //
-// Pure rules here; the server side is video-reels.server.ts.
+// Pure rules here; the server side is video-reels.server.ts and video-brief.server.ts.
 
-/** Reels a week: one every other day, Monday, Wednesday, Friday and Sunday. */
-export const REEL_WEEKDAYS = [0, 2, 4, 6] as const;
+/** Days between two reels: one every other day. */
+export const REEL_EVERY_DAYS = 2;
 export const MAX_FORMAT_CHARS = 4000;
-/** When the Cron Trigger in vite.config.ts sends the brief, as the page says it. */
-export const WEEKLY_BRIEF_LABEL = "every Sunday night";
-const MAX_REELS = 7;
+/** How far ahead the reels are kept ready, in days: the team picks it, within these. */
+export const MIN_DAYS_AHEAD = 7;
+export const MAX_DAYS_AHEAD = 28;
+export const DEFAULT_DAYS_AHEAD = 7;
+/** The night the console checks, as Date.getUTCDay() (0 is Sunday). */
+export const DEFAULT_CHECK_WEEKDAY = 0;
+export const WEEKDAYS = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+] as const;
+/**
+ * When the brief goes, as the page says it. The Cron Trigger in vite.config.ts runs every night
+ * at 20:00 and 22:00 UTC (21:00 and 23:00 in Madrid in winter): change both together.
+ */
+export const briefLabel = (weekday: number) =>
+  `every ${WEEKDAYS[weekday] ?? WEEKDAYS[DEFAULT_CHECK_WEEKDAY]} night`;
+/** Reels one brief can hand over: one every other day for the longest horizon, and a spare. */
+export const MAX_REELS = Math.ceil(MAX_DAYS_AHEAD / REEL_EVERY_DAYS) + 1;
 /** The context of a Build chat message that is the weekly brief, so its reels are kept. */
 export const REELS_BRIEF_PURPOSE = "reels";
+
+/** A game's reel schedule, from video_settings, with the defaults for what isn't set. */
+export function reelSchedule(
+  settings: { days_ahead?: unknown; check_weekday?: unknown } | null | undefined,
+) {
+  const days = Number(settings?.days_ahead);
+  const weekday = Number(settings?.check_weekday);
+  return {
+    daysAhead:
+      Number.isInteger(days) && days >= MIN_DAYS_AHEAD && days <= MAX_DAYS_AHEAD
+        ? days
+        : DEFAULT_DAYS_AHEAD,
+    checkWeekday:
+      Number.isInteger(weekday) && weekday >= 0 && weekday <= 6 ? weekday : DEFAULT_CHECK_WEEKDAY,
+  };
+}
 
 /** Whether a Build chat message's context marks it as the weekly reels brief. */
 export function isReelsBrief(context: unknown) {
@@ -41,6 +79,8 @@ export type PlannedReel = {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const ymd = (date: Date) => date.toISOString().slice(0, 10);
+const addDays = (day: string, days: number) =>
+  ymd(new Date(new Date(`${day}T00:00:00Z`).getTime() + days * DAY_MS));
 
 /** The Monday (UTC) of the week a day belongs to, as YYYY-MM-DD. */
 export function mondayOf(day: string | Date) {
@@ -50,24 +90,35 @@ export function mondayOf(day: string | Date) {
   return ymd(new Date(midnight - back * DAY_MS));
 }
 
-/** The week a brief sent now plans: the one starting next Monday. */
-export function nextWeekOf(now: Date) {
-  return ymd(new Date(new Date(`${mondayOf(now)}T00:00:00Z`).getTime() + 7 * DAY_MS));
+/** The last day the reels should reach: `daysAhead` days after today (UTC). */
+export const horizonEnd = (now: Date, daysAhead: number) => addDays(ymd(now), daysAhead);
+
+/**
+ * The days a brief sent now asks reels for: one every other day, starting two days after the
+ * last reel already scheduled (or tomorrow, when there's none from today on), up to
+ * `daysAhead` days from today. The team sets the pace: a gap before their last reel is
+ * theirs, so it's left as it is. Empty when the reels already reach that far.
+ */
+export function daysToMake(now: Date, daysAhead: number, scheduled: string[] = []) {
+  const today = ymd(now);
+  const end = horizonEnd(now, daysAhead);
+  const last = scheduled
+    .filter((day) => day >= today)
+    .sort()
+    .at(-1);
+  let day = last ? addDays(last, REEL_EVERY_DAYS) : addDays(today, 1);
+  if (day <= today) day = addDays(today, 1);
+  const days: string[] = [];
+  for (; day <= end; day = addDays(day, REEL_EVERY_DAYS)) days.push(day);
+  return days;
 }
 
-/** The Sunday that ends the week starting `weekOf`. */
-export const weekEnd = (weekOf: string) =>
-  ymd(new Date(new Date(`${weekOf}T00:00:00Z`).getTime() + 6 * DAY_MS));
-
-/** The days of the week starting `weekOf` that already have a reel scheduled. */
-export const scheduledDaysInWeek = (days: string[], weekOf: string) =>
-  days.filter((day) => day >= weekOf && day <= weekEnd(weekOf));
-
-/** The days a week's reels come out. */
-export function reelDays(weekOf: string) {
-  const monday = new Date(`${weekOf}T00:00:00Z`).getTime();
-  return REEL_WEEKDAYS.map((offset) => ymd(new Date(monday + offset * DAY_MS)));
-}
+/** The days from tomorrow to the horizon that already have a reel scheduled. */
+export const scheduledAhead = (now: Date, daysAhead: number, scheduled: string[]) => {
+  const today = ymd(now);
+  const end = horizonEnd(now, daysAhead);
+  return [...new Set(scheduled)].filter((day) => day > today && day <= end).sort();
+};
 
 const WEEKDAY = new Intl.DateTimeFormat("en-GB", {
   weekday: "long",
@@ -77,17 +128,16 @@ const WEEKDAY = new Intl.DateTimeFormat("en-GB", {
 });
 export const dayLabel = (day: string) => WEEKDAY.format(new Date(`${day}T00:00:00Z`));
 
-/** The message the weekly brief sends to a game's Videos conversation. */
-export function weeklyBriefPrompt(weekOf: string, format: string) {
-  const days = reelDays(weekOf);
+/** The message the weekly brief sends to a game's Videos conversation, for the given days. */
+export function weeklyBriefPrompt(days: string[], format: string) {
   return [
-    `Weekly brief: plan this game's reels for the week of ${dayLabel(weekOf)}, one for each of these days: ${days.map(dayLabel).join(", ")}.`,
+    `Weekly brief: plan this game's reels, one for each of these days: ${days.map(dayLabel).join(", ")}.`,
     "",
     format.trim()
       ? `Our reel format:\n${format.trim()}`
       : "We haven't set a reel format here yet: use the one we agreed in this conversation, or a short one of your own (20–30 seconds, a hook in the first two seconds, gameplay, a call to download).",
     "",
-    "Make them different from the reels you planned in earlier weeks. Answer with a short line for us and then the plan as a reels block.",
+    "Make them different from the reels you planned before. Answer with a short line for us and then the plan as a reels block.",
   ].join("\n");
 }
 
@@ -96,23 +146,21 @@ const VIDEO_FIELD_DOC =
   '- "video": where the finished video is: its address on the game\'s preview (for example https://bgp-<repo>.pages.dev/shorts/<id>.mp4), or its path under public/ (shorts/<id>.mp4). Leave it empty if that reel has no video yet.';
 
 /**
- * The weekly brief for a web game's Build chat: make next week's reels with the repo's own
- * tools, keep them in the repo, post nothing, and hand them over in a reels block. Days that
- * already have a reel scheduled (`scheduledDays`) are left out, and Claude checks for more.
+ * The weekly brief for a web game's Build chat: make the reels for `days` with the repo's own
+ * tools, keep them in the repo, post nothing, and hand them over in a reels block.
+ * `alreadyScheduled` are the days ahead that already have a reel, for Claude to leave alone,
+ * and Claude checks for more.
  */
 export function buildBriefPrompt(
-  weekOf: string,
+  days: string[],
   format: string,
   previewUrl: string | null,
-  scheduledDays: string[] = [],
+  alreadyScheduled: string[] = [],
 ) {
-  const taken = new Set(scheduledDays);
-  const days = reelDays(weekOf).filter((day) => !taken.has(day));
-  const takenThatWeek = scheduledDaysInWeek(scheduledDays, weekOf);
   return [
-    `Weekly reels brief (sent by the console's Videos page): make this game's reels for the week of ${dayLabel(weekOf)}, one for each of these days: ${days.map(dayLabel).join(", ")}.`,
-    takenThatWeek.length
-      ? `These days of that week already have a reel scheduled by the team: ${takenThatWeek.map(dayLabel).join(", ")}. Leave them as they are.`
+    `Weekly reels brief (sent by the console's Videos page): make this game's reels, one for each of these days: ${days.map(dayLabel).join(", ")}.`,
+    alreadyScheduled.length
+      ? `These days already have a reel scheduled: ${alreadyScheduled.map(dayLabel).join(", ")}. Leave them as they are.`
       : "",
     "",
     "The team sets the pace of the posts and may have scheduled reels themselves. Before you make anything, check what this game already has scheduled (its log in tools/shorts/published.json or scripts/reels/schedule.json, or the Upload-Post schedule): don't make a reel for a day that already has one, and don't move or cancel anything that is scheduled.",
@@ -122,13 +170,14 @@ export function buildBriefPrompt(
       : "We haven't set a reel format on the Videos page: use the one this repo already follows for its shorts, or a short one of your own (vertical, 20–30 seconds, a hook in the first two seconds, gameplay, a call to download).",
     "",
     "How:",
-    "- Make finished videos, not only scripts: record the game, add the text on screen, the voice-over and the music. If this repo already has a way to make shorts (look in AGENTS.md and tools/), use it. If it hasn't, set one up in tools/shorts/ and explain it in AGENTS.md, so next week's brief can reuse it.",
+    "- Make finished videos, not only scripts: record the game, add the text on screen, the voice-over and the music. If this repo already has a way to make shorts (look in AGENTS.md and tools/), use it. If it hasn't, set one up in tools/shorts/ and explain it in AGENTS.md, so the next brief can reuse it.",
     "- Save each video under public/shorts/ so the preview serves it, and commit and push as usual.",
     "- Don't post or schedule anything on any network or service (no Upload-Post, Metricool, Postiz, YouTube…), even if this repo has a script for it. We review the videos on the Videos page first.",
-    "- Make them different from the reels of earlier weeks.",
+    "- Make them different from the reels you made before.",
+    "- If they're too many to finish in this message, finish the earliest days first and hand over those: the console asks for the rest later.",
     previewUrl ? `- The game's preview is ${previewUrl}.` : "",
     "",
-    "End your answer with a short line for us and then the week as one fenced block with the language `reels`: a JSON array with one object per reel, with these fields, all strings except hashtags:",
+    "End your answer with a short line for us and then the reels as one fenced block with the language `reels`: a JSON array with one object per reel, with these fields, all strings except hashtags:",
     '- "day": the day it comes out, YYYY-MM-DD',
     '- "title": a short name for it',
     '- "hook": the first two seconds (what is on screen and said)',
@@ -181,7 +230,7 @@ const text = (value: unknown, max: number) =>
 
 /**
  * The reels in a reply's ```reels block, or null if it has none (or it isn't valid).
- * A reel without a valid day (YYYY-MM-DD) or a title is dropped; at most a week of them.
+ * A reel without a valid day (YYYY-MM-DD) or a title is dropped; at most MAX_REELS of them.
  */
 export function parseReelPlan(reply: string | null | undefined): PlannedReel[] | null {
   if (!reply) return null;
@@ -228,7 +277,10 @@ export function parseReelPlan(reply: string | null | undefined): PlannedReel[] |
   return reels.length ? reels : null;
 }
 
-/** Whether a weekly brief is due for a game: on, and no plan for that week yet. */
-export function briefIsDue(settings: { weekly_reels: boolean } | null, plannedThatWeek: number) {
-  return Boolean(settings?.weekly_reels) && plannedThatWeek === 0;
+/** Whether tonight is a game's brief night: weekly reels on, and the night the team picked. */
+export function isBriefNight(
+  settings: { weekly_reels: boolean; check_weekday?: unknown } | null,
+  now: Date,
+) {
+  return Boolean(settings?.weekly_reels) && now.getUTCDay() === reelSchedule(settings).checkWeekday;
 }

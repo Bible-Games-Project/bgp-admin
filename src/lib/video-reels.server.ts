@@ -1,8 +1,8 @@
 // Keeps the reels Claude makes or plans (video-reels.ts). Called when the build server
 // finishes a Videos message, or a Build chat message that was the weekly reels brief
-// (agent.server.ts, finishTurn): if the reply has a ```reels block, it becomes the reels of
-// the weeks its days fall in, replacing the reels still planned for those weeks (the ones the
-// team discarded stay discarded). A video given as a path is put on the game's preview.
+// (agent.server.ts, finishTurn): if the reply has a ```reels block, its reels replace the
+// ones still planned from its first day to its last (the ones the team discarded stay
+// discarded, and the ones before or after are kept). A video given as a path is put on the game's preview.
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { mondayOf, parseReelPlan, videoUrl } from "@/lib/video-reels";
 
@@ -15,13 +15,14 @@ export async function saveReelPlan(
 ) {
   const reels = parseReelPlan(reply);
   if (!reels) return 0;
-  const weeks = [...new Set(reels.map((r) => mondayOf(r.publishOn)))];
+  const days = reels.map((r) => r.publishOn).sort();
   const { error: cleared } = await db()
     .from("video_reels")
     .delete()
     .eq("app_id", turn.appId)
     .eq("status", "planned")
-    .in("week_of", weeks);
+    .gte("publish_on", days[0])
+    .lte("publish_on", days.at(-1));
   if (cleared) throw new Error(cleared.message);
   const { error } = await db()
     .from("video_reels")

@@ -1,12 +1,13 @@
-// The weekly brief (video-reels.ts): on Sunday night, for each game with weekly reels on and
-// no reels yet for next week, a message asks Claude for next week's reels. A web game gets it
-// in its Build chat, which makes the videos in the repo; a game with no repo (or the
-// console's own) in its Videos conversation, which only plans them. Run by the Cron Trigger
-// in src/tasks/video-brief.ts, and by the Videos page's "Make next week now" button.
+// The weekly brief (video-reels.ts): on the night each game's team picked, for each game with
+// weekly reels on whose reels don't reach as many days ahead as the team set, a message asks
+// Claude for the missing ones (one every other day after the last one scheduled). A web game
+// gets it in its Build chat, which makes the videos in the repo; a game with no repo (or the
+// console's own) in its Videos conversation, which only plans them. Run every night by the
+// Cron Trigger in src/tasks/video-brief.ts, and by the Videos page's "Make the reels now" button.
 //
-// The team also schedules reels themselves (Joan set the pace by hand in November 2026). So a
-// web game's brief first reads what its repo says is scheduled: on Sunday night a week that
-// already has any reel is left alone, and the button's brief skips the days that have one.
+// The team also schedules reels themselves. So the brief counts the reels the console already
+// keeps and, for a web game, what its repo says is scheduled, and only asks for the days after
+// the last of them.
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { AGENT_SETTING_KEYS, accountFrom, agentSettingsFrom } from "@/lib/agent";
 import { isSelfRepo } from "@/lib/self-repo";
@@ -22,11 +23,13 @@ import {
 } from "@/lib/scheduled-reels";
 import {
   REELS_BRIEF_PURPOSE,
-  briefIsDue,
   buildBriefPrompt,
-  nextWeekOf,
-  reelDays,
-  scheduledDaysInWeek,
+  dayLabel,
+  daysToMake,
+  horizonEnd,
+  isBriefNight,
+  reelSchedule,
+  scheduledAhead,
   weeklyBriefPrompt,
 } from "@/lib/video-reels";
 
@@ -140,7 +143,7 @@ export type BriefOutcome = { appId: string; app: string; outcome: string };
 
 /**
  * Sends the weekly brief to one game, or says why not. `force` sends it even if the game's
- * weekly reels are off or next week already has a plan (the page's button).
+ * weekly reels are off or tonight isn't its night (the page's button).
  */
 export async function sendWeeklyBrief(
   appId: string,
@@ -151,44 +154,57 @@ export async function sendWeeklyBrief(
     email = null as string | null,
   } = {},
 ): Promise<BriefOutcome> {
-  const weekOf = nextWeekOf(now);
-  const [{ data: app }, { data: settings }, { count }] = await Promise.all([
+  const today = now.toISOString().slice(0, 10);
+  const [{ data: app }, { data: settings }, { data: kept, error: keptError }] = await Promise.all([
     db()
       .from("apps")
       .select("id, name, is_active, github_owner, github_repo, default_ref")
       .eq("id", appId)
       .maybeSingle(),
-    db().from("video_settings").select("weekly_reels, format").eq("app_id", appId).maybeSingle(),
+    db()
+      .from("video_settings")
+      .select("weekly_reels, format, days_ahead, check_weekday")
+      .eq("app_id", appId)
+      .maybeSingle(),
     db()
       .from("video_reels")
-      .select("id", { count: "exact", head: true })
+      .select("publish_on")
       .eq("app_id", appId)
-      .eq("week_of", weekOf)
+      .gte("publish_on", today)
       .neq("status", "discarded"),
   ]);
+  if (keptError) throw new Error(keptError.message);
   const name = app?.name ?? "this game";
   const result = (outcome: string) => ({ appId, app: name, outcome });
   if (!app) return result("not in the console any more");
-  if (!force && !briefIsDue(settings, count ?? 0))
-    return result(settings?.weekly_reels ? "next week is already planned" : "weekly reels are off");
+  const { daysAhead } = reelSchedule(settings);
+  if (!force && !settings?.weekly_reels) return result("weekly reels are off");
+  if (!force && !isBriefNight(settings, now)) return result("not this game's night");
+
+  const webGame = isWebGame(app) && !isSelfRepo(app.github_owner, app.github_repo);
+  const scheduled = [
+    ...(kept ?? []).map((r: { publish_on: string }) => r.publish_on),
+    // A web game's repo logs what it scheduled itself. If GitHub can't be read the brief goes
+    // anyway, and tells Claude to check first.
+    ...(webGame ? ((await scheduledDaysOf(app)) ?? []) : []),
+  ];
+  const days = daysToMake(now, daysAhead, scheduled);
+  if (!days.length) {
+    const ready = `The reels already reach ${dayLabel(horizonEnd(now, daysAhead))} (${daysAhead} days ahead), so there's nothing to make.`;
+    if (force) throw new Error(ready);
+    return result("the reels already reach far enough");
+  }
 
   await assertClaudeReady();
 
   const format = settings?.format ?? "";
   // A web game: its Build chat makes the videos. Its turn carries the game, so it waits
   // behind the game's other Build messages and never runs beside them.
-  if (isWebGame(app) && !isSelfRepo(app.github_owner, app.github_repo)) {
-    const scheduled = (await scheduledDaysOf(app)) ?? [];
-    if (!force && scheduledDaysInWeek(scheduled, weekOf).length)
-      return result("next week already has reels scheduled by the team");
-    if (reelDays(weekOf).every((day) => scheduled.includes(day)))
-      throw new Error(
-        "Every reel day of next week already has a reel scheduled, so there's nothing to make.",
-      );
+  if (webGame) {
     const chat = await ensureBuildChat(app.id, userId);
     if (await chatIsBusy(chat.id))
       throw new Error(
-        "This game's Build chat is still on a message. Try again when it ends (the Sunday brief tries again two hours later).",
+        "This game's Build chat is still on a message. Try again when it ends (the night's brief tries again two hours later).",
       );
     const previewUrl = await previewUrlFor(app).catch(() => null);
     const { error } = await db()
@@ -196,14 +212,19 @@ export async function sendWeeklyBrief(
       .insert({
         chat_id: chat.id,
         app_id: app.id,
-        prompt: buildBriefPrompt(weekOf, format, previewUrl, scheduled),
-        context: { purpose: REELS_BRIEF_PURPOSE, weekOf },
+        prompt: buildBriefPrompt(
+          days,
+          format,
+          previewUrl,
+          scheduledAhead(now, daysAhead, scheduled),
+        ),
+        context: { purpose: REELS_BRIEF_PURPOSE, days },
         created_by: userId,
         created_by_email: email,
       });
     if (error) throw new Error(error.message);
     await keepRunnerWatching();
-    return result("brief sent to the Build chat");
+    return result(`brief sent to the Build chat (${days.length} reels)`);
   }
 
   const chat = await ensureVideoChat(app.id, userId);
@@ -216,22 +237,26 @@ export async function sendWeeklyBrief(
     .insert({
       chat_id: chat.id,
       app_id: null,
-      prompt: weeklyBriefPrompt(weekOf, format),
+      prompt: weeklyBriefPrompt(days, format),
       context: videoContext(app.id, app.name),
       created_by: userId,
       created_by_email: email,
     });
   if (error) throw new Error(error.message);
   await keepRunnerWatching();
-  return result("brief sent");
+  return result(`brief sent (${days.length} reels)`);
 }
 
-/** The Sunday-night run: every game with weekly reels on. One game failing doesn't stop the rest. */
+/**
+ * The nightly run: every game with weekly reels on whose night it is. One game failing
+ * doesn't stop the rest.
+ */
 export async function sendWeeklyBriefs(now = new Date()) {
   const { data, error } = await db()
     .from("video_settings")
     .select("app_id, apps!inner(is_active)")
     .eq("weekly_reels", true)
+    .eq("check_weekday", now.getUTCDay())
     .eq("apps.is_active", true);
   if (error) throw new Error(error.message);
   const outcomes: BriefOutcome[] = [];

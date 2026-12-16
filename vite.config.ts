@@ -37,11 +37,11 @@ const nitro: NitroPluginConfig = {
     // Every 15 minutes, off the income job's minute. MONITOR_EVERY_MINUTES in
     // src/lib/monitor.ts has to match.
     "2,17,32,47 * * * *": ["monitor:run"],
-    // Sunday night (UTC; 21:00 and 23:00 in Madrid in winter): the weekly reels brief. The
-    // second run only sends to games whose first brief didn't leave a plan for next week.
-    // WEEKLY_BRIEF_LABEL in src/lib/video-reels.ts tells people when: change both together.
-    // Cloudflare rejects 0 for Sunday ("invalid cron string"): use the name.
-    "0 20,22 * * SUN": ["videos:brief"],
+    // Every night (UTC; 21:00 and 23:00 in Madrid in winter): the weekly reels brief, for the
+    // games whose night it is (each game picks its own). The second run only sends to games
+    // whose reels still don't reach far enough after the first. briefLabel in
+    // src/lib/video-reels.ts tells people when: change both together.
+    "0 20,22 * * *": ["videos:brief"],
     // Every three hours, a few minutes past. The run at 00:05 UTC (1:05 in Madrid in winter,
     // 2:05 in summer) is the comments brief's; the others read the reels' metrics (each task
     // checks the hour: VIDEOS_NIGHT_HOUR_UTC). One Cron Trigger for both, because the account
