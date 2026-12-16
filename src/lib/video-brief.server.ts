@@ -1,6 +1,6 @@
 // The weekly brief (video-reels.ts): on the night each game's team picked, for each game with
 // weekly reels on whose reels don't reach as many days ahead as the team set, a message asks
-// Claude for the missing ones (one every other day after the last one scheduled). A web game
+// Claude for the missing ones (one a day after the last one scheduled). A web game
 // gets it in its Build chat, which makes the videos in the repo; a game with no repo (or the
 // console's own) in its Videos conversation, which only plans them. Run every night by the
 // Cron Trigger in src/tasks/video-brief.ts, and by the Videos page's "Make the reels now" button.

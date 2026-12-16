@@ -1,7 +1,7 @@
 // Weekly reels on the Videos page. Each game can have a weekly brief: one night a week (the
 // team picks which) the console checks how far ahead the game's reels go, and asks for the
-// ones missing to keep them ready for the days ahead the team set (one every other day, after
-// the last one already scheduled), in the format the team set. A web game's brief goes to its
+// ones missing to keep them ready for the days ahead the team set (one a day, after the last
+// one already scheduled), in the format the team set. A web game's brief goes to its
 // Build chat, which has the game's repo and its tools, so it records the game and makes the
 // videos (voice, music, text) and saves them in the repo; a game with no repo gets it in its
 // Videos conversation, which only writes the plan. Either way Claude answers with a ```reels
@@ -11,8 +11,8 @@
 //
 // Pure rules here; the server side is video-reels.server.ts and video-brief.server.ts.
 
-/** Days between two reels: one every other day. */
-export const REEL_EVERY_DAYS = 2;
+/** Days between two reels: one a day. */
+export const REEL_EVERY_DAYS = 1;
 export const MAX_FORMAT_CHARS = 4000;
 /** How far ahead the reels are kept ready, in days: the team picks it, within these. */
 export const MIN_DAYS_AHEAD = 7;
@@ -35,7 +35,7 @@ export const WEEKDAYS = [
  */
 export const briefLabel = (weekday: number) =>
   `every ${WEEKDAYS[weekday] ?? WEEKDAYS[DEFAULT_CHECK_WEEKDAY]} night`;
-/** Reels one brief can hand over: one every other day for the longest horizon, and a spare. */
+/** Reels one brief can hand over: one a day for the longest horizon, and a spare. */
 export const MAX_REELS = Math.ceil(MAX_DAYS_AHEAD / REEL_EVERY_DAYS) + 1;
 /** The context of a Build chat message that is the weekly brief, so its reels are kept. */
 export const REELS_BRIEF_PURPOSE = "reels";
@@ -94,8 +94,8 @@ export function mondayOf(day: string | Date) {
 export const horizonEnd = (now: Date, daysAhead: number) => addDays(ymd(now), daysAhead);
 
 /**
- * The days a brief sent now asks reels for: one every other day, starting two days after the
- * last reel already scheduled (or tomorrow, when there's none from today on), up to
+ * The days a brief sent now asks reels for: one a day, starting the day after the last reel
+ * already scheduled (or tomorrow, when there's none from today on), up to
  * `daysAhead` days from today. The team sets the pace: a gap before their last reel is
  * theirs, so it's left as it is. Empty when the reels already reach that far.
  */

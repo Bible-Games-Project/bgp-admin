@@ -136,18 +136,18 @@ export function WeeklyReels({ appId, appName }: { appId: string; appName: string
               <>
                 {savedWhen.replace(/^./, (c) => c.toUpperCase())}, {appName}'s Build chat checks how
                 far ahead its reels go and makes the ones missing to keep them ready for the next{" "}
-                {loaded?.daysAhead ?? DEFAULT_DAYS_AHEAD} days, one every other day after the last
-                one scheduled, in your format: it records the game and adds the text, the voice and
-                the music, with the game's own tools. The videos show here for you to review.
-                Nothing is posted anywhere yet. The reels you scheduled yourself are left alone: you
-                set the pace.
+                {loaded?.daysAhead ?? DEFAULT_DAYS_AHEAD} days, one a day after the last one
+                scheduled, in your format: it records the game and adds the text, the voice and the
+                music, with the game's own tools. The videos show here for you to review. Nothing is
+                posted anywhere yet. The reels you scheduled yourself are left alone: you set the
+                pace.
               </>
             ) : (
               <>
                 {savedWhen.replace(/^./, (c) => c.toUpperCase())}, Claude plans the reels missing to
-                keep them ready for the next {loaded?.daysAhead ?? DEFAULT_DAYS_AHEAD} days, one
-                every other day, in your format. You review them here. This game has no repo in the
-                console, so Claude writes the reels but doesn't record them.
+                keep them ready for the next {loaded?.daysAhead ?? DEFAULT_DAYS_AHEAD} days, one a
+                day, in your format. You review them here. This game has no repo in the console, so
+                Claude writes the reels but doesn't record them.
               </>
             )}
           </p>

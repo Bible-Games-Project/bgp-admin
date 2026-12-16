@@ -33,7 +33,15 @@ const block = (value: unknown) =>
 
 // Sunday 22 November 2026 at night, when the Cron Trigger runs.
 const SUNDAY = new Date("2026-11-22T20:00:00Z");
-const WEEK = ["2026-11-23", "2026-11-25", "2026-11-27", "2026-11-29"];
+const WEEK = [
+  "2026-11-23",
+  "2026-11-24",
+  "2026-11-25",
+  "2026-11-26",
+  "2026-11-27",
+  "2026-11-28",
+  "2026-11-29",
+];
 
 describe("weekly reels", () => {
   test("weeks start on Monday", () => {
@@ -42,7 +50,7 @@ describe("weekly reels", () => {
     expect(mondayOf(new Date("2026-11-19T23:30:00Z"))).toBe("2026-11-16");
   });
 
-  test("with nothing scheduled and 7 days ahead, Sunday's brief asks for next week, one every other day", () => {
+  test("with nothing scheduled and 7 days ahead, Sunday's brief asks for next week, one a day", () => {
     expect(horizonEnd(SUNDAY, 7)).toBe("2026-11-29");
     expect(daysToMake(SUNDAY, 7)).toEqual(WEEK);
   });
@@ -50,22 +58,25 @@ describe("weekly reels", () => {
   test("15 days ahead, with reels up to 4 days from now: the rest, after the last one", () => {
     // Joan's example: reels until Thursday 26, keep them ready for 15 days (to 7 December).
     expect(daysToMake(SUNDAY, 15, ["2026-11-24", "2026-11-26"])).toEqual([
+      "2026-11-27",
       "2026-11-28",
+      "2026-11-29",
       "2026-11-30",
+      "2026-12-01",
       "2026-12-02",
+      "2026-12-03",
       "2026-12-04",
+      "2026-12-05",
       "2026-12-06",
+      "2026-12-07",
     ]);
   });
 
   test("past reels don't count, a reel today starts the pace, and reels far enough mean nothing to make", () => {
     expect(daysToMake(SUNDAY, 7, ["2026-11-10", "2026-11-21"])).toEqual(WEEK);
-    expect(daysToMake(SUNDAY, 7, ["2026-11-22"])).toEqual([
-      "2026-11-24",
-      "2026-11-26",
-      "2026-11-28",
-    ]);
-    expect(daysToMake(SUNDAY, 7, ["2026-11-28"])).toEqual([]);
+    expect(daysToMake(SUNDAY, 7, ["2026-11-22"])).toEqual(WEEK);
+    expect(daysToMake(SUNDAY, 7, ["2026-11-27"])).toEqual(["2026-11-28", "2026-11-29"]);
+    expect(daysToMake(SUNDAY, 7, ["2026-11-29"])).toEqual([]);
     expect(daysToMake(SUNDAY, 7, ["2026-12-20"])).toEqual([]);
   });
 
@@ -139,9 +150,9 @@ describe("weekly reels", () => {
   });
 
   test("never more reels than the longest horizon needs", () => {
-    expect(MAX_REELS).toBe(15);
-    const many = Array.from({ length: 20 }, (_, i) =>
-      reel(`2026-11-${String(10 + i).padStart(2, "0")}`),
+    expect(MAX_REELS).toBe(29);
+    const many = Array.from({ length: 35 }, (_, i) =>
+      reel(`2026-12-${String(1 + (i % 31)).padStart(2, "0")}`),
     );
     expect(parseReelPlan(block(many))).toHaveLength(MAX_REELS);
   });
@@ -206,7 +217,9 @@ describe("weekly reels next to the team's own schedule", () => {
       null,
       scheduledAhead(SUNDAY, 7, scheduled),
     );
-    expect(prompt).toContain("one for each of these days: Saturday 28 November.");
+    expect(prompt).toContain(
+      "one for each of these days: Friday 27 November, Saturday 28 November, Sunday 29 November.",
+    );
     expect(prompt).toContain(
       "These days already have a reel scheduled: Tuesday 24 November, Thursday 26 November. Leave them as they are.",
     );
@@ -217,7 +230,7 @@ describe("weekly reels next to the team's own schedule", () => {
   test("with nothing scheduled the brief asks for every reel day", () => {
     const prompt = buildBriefPrompt(WEEK, "", null);
     expect(prompt).toContain(
-      "Monday 23 November, Wednesday 25 November, Friday 27 November, Sunday 29 November.",
+      "Monday 23 November, Tuesday 24 November, Wednesday 25 November, Thursday 26 November, Friday 27 November, Saturday 28 November, Sunday 29 November.",
     );
     expect(prompt).not.toContain("already have a reel scheduled");
   });
