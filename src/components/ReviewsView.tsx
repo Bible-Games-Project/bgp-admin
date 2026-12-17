@@ -5,6 +5,7 @@ import {
   ExternalLink,
   Languages,
   Loader2,
+  SendHorizontal,
   Sparkles,
   Star,
   ThumbsDown,
@@ -23,6 +24,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
 import {
   Table,
   TableBody,
@@ -34,7 +36,7 @@ import {
 import { LimitedField, Notice, RefreshButton } from "@/components/StoreListingParts";
 import type { AppStoreIds } from "@/lib/app-kind";
 import { ASSISTANT_NAME, askRuben } from "@/lib/assistant";
-import { reviewRepliesPrompt } from "@/lib/review-replies";
+import { reviewInstructionPrompt, reviewRepliesPrompt } from "@/lib/review-replies";
 import {
   APP_STORE_STOREFRONTS,
   REPLY_LIMITS,
@@ -256,6 +258,22 @@ export function ReviewsView({
     );
   };
 
+  // The person's own words for Ruben: what to reply and how, or to redo replies sent.
+  const [instruction, setInstruction] = useState("");
+  const replyableShown = visible.filter(({ review }) => review.canReply);
+  const tellRuben = () => {
+    if (!instruction.trim()) return;
+    const { prompt } = reviewInstructionPrompt(
+      instruction,
+      replyableShown.map(({ review, app }) => ({ review, app: { id: app.id, name: app.name } })),
+    );
+    askRuben(prompt);
+    setInstruction("");
+    toast.info(
+      `${ASSISTANT_NAME} is on it. Read his replies in his chat and send the ones you like.`,
+    );
+  };
+
   // The same problem (a missing permission, say) often hits several games at once.
   const problems = new Map<string, { store: ReviewStore; message: string; apps: string[] }>();
   for (const s of sources) {
@@ -400,6 +418,50 @@ export function ReviewsView({
             </Button>
           )}
         </div>
+
+        {all.length > 0 && (
+          <form
+            className="space-y-1"
+            onSubmit={(e) => {
+              e.preventDefault();
+              tellRuben();
+            }}
+          >
+            <Label htmlFor="reviews-tell-ruben" className="text-sm">
+              Tell {ASSISTANT_NAME} what to reply and how
+            </Label>
+            <div className="flex items-end gap-2">
+              <Textarea
+                id="reviews-tell-ruben"
+                rows={2}
+                className="min-h-0 resize-none"
+                value={instruction}
+                onChange={(e) => setInstruction(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    tellRuben();
+                  }
+                }}
+                placeholder="E.g. Redo the replies you wrote for Didactic Jesus Game: shorter, and say a new version fixes the sound."
+              />
+              <Button
+                type="submit"
+                size="sm"
+                className="gap-1.5 h-9 shrink-0"
+                disabled={!instruction.trim()}
+              >
+                <SendHorizontal className="h-3.5 w-3.5" /> Send
+              </Button>
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              {ASSISTANT_NAME} reads the {plural(replyableShown.length, "review", "reviews")} shown
+              below that can get a reply (pick a game above to narrow them) and answers with a reply
+              for each, new or replacing the one sent. Nothing reaches the stores until you press
+              the button under a reply in his chat.
+            </p>
+          </form>
+        )}
 
         {loading && !all.length ? (
           <p className="text-sm text-muted-foreground flex items-center gap-2">

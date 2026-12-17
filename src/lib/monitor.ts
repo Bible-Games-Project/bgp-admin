@@ -249,6 +249,8 @@ export type ReviewDigest = {
   waiting: boolean;
   canReply: boolean;
   url: string | null;
+  /** The reply already sent, so Ruben can rewrite it when asked. Older states lack it. */
+  reply?: { text: string; pending: boolean } | null;
 };
 
 export type ReviewsAppState = {
@@ -279,6 +281,13 @@ export function digestReview(r: StoreReview): ReviewDigest {
     waiting: awaitsReply(r),
     canReply: r.canReply,
     url: r.url,
+    reply: r.reply
+      ? {
+          text:
+            r.reply.text.length > MAX_TEXT ? `${r.reply.text.slice(0, MAX_TEXT)}…` : r.reply.text,
+          pending: !!r.reply.pending,
+        }
+      : null,
   };
 }
 

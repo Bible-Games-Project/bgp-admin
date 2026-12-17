@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { reviewRepliesPrompt, type WaitingReview } from "./review-replies";
+import { reviewInstructionPrompt, reviewRepliesPrompt, type WaitingReview } from "./review-replies";
 import type { StoreReview } from "./reviews";
 
 const review = (over: Partial<StoreReview>): StoreReview => ({
@@ -74,5 +74,57 @@ describe("reviewRepliesPrompt", () => {
     expect(prompt).toContain(`${left} more wait`);
     expect(prompt).toContain(`${"x".repeat(380)}`);
     expect(prompt).not.toContain("x".repeat(500));
+  });
+});
+
+describe("reviewInstructionPrompt", () => {
+  test("starts with the person's words and lists the replyable reviews with their current reply", () => {
+    const items: WaitingReview[] = [
+      { app, review: review({ id: "replied", reply: { text: "Gracias, Ana!", date: null } }) },
+      {
+        app,
+        review: review({
+          id: "pending",
+          store: "app_store",
+          date: "2026-12-05T00:00:00Z",
+          reply: { text: "Thanks!", date: null, pending: true },
+        }),
+      },
+      { app, review: review({ id: "open", date: "2026-11-01T00:00:00Z" }) },
+      // Steam can't be answered from the console, and a bare rating has nothing to answer.
+      { app, review: review({ id: "steam", store: "steam", canReply: false }) },
+      { app, review: review({ id: "bare", text: "" }) },
+    ];
+    const { prompt, count, left } = reviewInstructionPrompt(
+      "  Redo the Exodus replies, shorter  ",
+      items,
+    );
+    expect(prompt.startsWith("Redo the Exodus replies, shorter\n\n")).toBe(true);
+    expect(count).toBe(3);
+    expect(left).toBe(0);
+    expect(prompt).toContain('Current reply: "Gracias, Ana!"');
+    expect(prompt).toContain('Current reply (Apple is still checking it): "Thanks!"');
+    expect(prompt).toContain("No reply yet.");
+    expect(prompt).not.toContain("reviewId steam");
+    expect(prompt).not.toContain("reviewId bare");
+    expect(prompt.indexOf("reviewId pending")).toBeLessThan(prompt.indexOf("reviewId open"));
+  });
+
+  test("cuts to the message limit and says how many were left out", () => {
+    const items: WaitingReview[] = Array.from({ length: 60 }, (_, i) => ({
+      app,
+      review: review({ id: `r${i}`, text: "x".repeat(300) }),
+    }));
+    const { prompt, count, left } = reviewInstructionPrompt("Sign as Joan", items, 4_000);
+    expect(prompt.length).toBeLessThanOrEqual(4_000);
+    expect(count).toBeGreaterThan(0);
+    expect(count + left).toBe(60);
+    expect(prompt).toContain(`${left} older ones didn't fit here`);
+  });
+
+  test("says when the page shows nothing that can get a reply", () => {
+    const { prompt, count } = reviewInstructionPrompt("Hola", []);
+    expect(count).toBe(0);
+    expect(prompt).toContain("no review that can get a reply");
   });
 });

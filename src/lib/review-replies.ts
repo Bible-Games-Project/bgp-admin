@@ -1,6 +1,7 @@
 // The Reviews page's "Draft replies with Ruben": the reviews waiting for a reply, written
 // into one message for Ruben, who answers with a reply_review button per review
-// (REVIEW_REPLY_GUIDE in assistant.ts says how he writes them).
+// (REVIEW_REPLY_GUIDE in assistant.ts says how he writes them). And the page's own box,
+// where the person tells Ruben what to reply and how, or to redo replies already sent.
 
 import { MAX_PROMPT_CHARS } from "./agent";
 import { REVIEW_STORE_LABELS, awaitsReply, type StoreReview } from "./reviews";
@@ -39,7 +40,47 @@ export function reviewRepliesPrompt(
   return { prompt: [head, ...blocks].join("\n\n") + tail, count: blocks.length, left };
 }
 
-function reviewBlock(n: number, app: WaitingReview["app"], r: StoreReview): string {
+/** Replies already sent are cut to this in the message. */
+const MAX_REPLY_CHARS = 300;
+
+/**
+ * The person's own words for Ruben from the Reviews page, with the reviews the filters show
+ * (that a reply can go to), newest first and as many as fit, each with the reply it already
+ * has, so "redo the Didactic Jesus Game replies, shorter" has what it needs.
+ */
+export function reviewInstructionPrompt(
+  instruction: string,
+  items: WaitingReview[],
+  maxChars = MAX_PROMPT_CHARS,
+): { prompt: string; count: number; left: number } {
+  const words = instruction.trim();
+  const shown = items
+    .filter(({ review }) => review.canReply && (review.title.trim() || review.text.trim()))
+    .sort((a, b) => b.review.date.localeCompare(a.review.date));
+  const head = `${words}\n\n(From the Reviews page. The reviews it shows that can get a reply, newest first, with the reply each already has. For each one my words are about, a reply_review button; a review with a reply gets its new text.)`;
+  const blocks: string[] = [];
+  let length = head.length;
+  for (const { app, review } of shown) {
+    const block = reviewBlock(blocks.length + 1, app, review, true);
+    if (length + block.length + 2 + 160 > maxChars) break;
+    blocks.push(block);
+    length += block.length + 2;
+  }
+  const left = shown.length - blocks.length;
+  const tail = !shown.length
+    ? "\n\n(The page shows no review that can get a reply from the console.)"
+    : left
+      ? `\n\n(${left} older ones didn't fit here; your reviews tool has them.)`
+      : "";
+  return { prompt: [head, ...blocks].join("\n\n") + tail, count: blocks.length, left };
+}
+
+function reviewBlock(
+  n: number,
+  app: WaitingReview["app"],
+  r: StoreReview,
+  withReply = false,
+): string {
   const rating =
     r.stars != null
       ? `${r.stars}★`
@@ -56,5 +97,13 @@ function reviewBlock(n: number, app: WaitingReview["app"], r: StoreReview): stri
     `appId ${app.id} · store ${r.store} · reviewId ${r.id}${r.store === "steam" && r.url ? ` · ${r.url}` : ""}`,
     `"${text}"`,
   ];
+  if (withReply) {
+    const reply = r.reply?.text.trim();
+    lines.push(
+      reply
+        ? `Current reply${r.reply?.pending ? " (Apple is still checking it)" : ""}: "${reply.length > MAX_REPLY_CHARS ? `${reply.slice(0, MAX_REPLY_CHARS)}…` : reply}"`
+        : "No reply yet.",
+    );
+  }
   return lines.join("\n");
 }
