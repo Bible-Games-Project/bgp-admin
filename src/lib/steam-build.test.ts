@@ -243,7 +243,7 @@ describe("Steam failures in a job log", () => {
 describe("signed-in check", () => {
   // The script's own grep line, run by bash against steamcmd logs from real runs.
   const check = signInScript()
-    .find((l) => l.includes("grep -aqE"))!
+    .find((l) => l.includes("STEAM_SIGNED_IN") || l.includes("Waiting for user info"))!
     .trim();
   const signedIn = (log: string) => {
     const file = join(mkdtempSync(join(tmpdir(), "steam-login-")), "login.log");
@@ -262,6 +262,32 @@ describe("signed-in check", () => {
           `${E}Unloading Steam API...${E}OK\n`,
       ),
     ).toBe(true);
+  });
+
+  test("steamcmd of 2026-12-17: the OK on the line after the other waits (signed in from the session)", () => {
+    expect(
+      signedIn(
+        `${E}\x1b[1mLogging in using cached credentials.\n` +
+          `${E}Logging in user 'x' [U:1:1258260404] to Steam Public...${E}OK\n` +
+          `${E}Waiting for client config...${E}OK\n` +
+          `${E}Waiting for user info...${E}Waiting for compat in post-logon took: 0.097992sroaming config store loaded successfully - 230 bytes.\n` +
+          `OK\n` +
+          `${E}Unloading Steam API...${E}OK\n${E}${E}`,
+      ),
+    ).toBe(true);
+  });
+
+  test("a FAILED user info is not signed in, even with a later OK", () => {
+    expect(
+      signedIn(
+        `${E}Waiting for client config...${E}OK\n` +
+          `${E}Waiting for user info...${E}FAILED (Timeout)\n` +
+          `${E}Unloading Steam API...${E}OK\n`,
+      ),
+    ).toBe(false);
+    expect(
+      signedIn(`Waiting for user info...FAILED (No Connection) TOKEN OK\nUnloading Steam API...OK\n`),
+    ).toBe(false);
   });
 
   test("older steamcmd: OK right after", () => {

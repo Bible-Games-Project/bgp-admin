@@ -151,8 +151,12 @@ export function packageScript(cfg: SteamBuildConfig): string[] {
   ];
 }
 
-/** grep -E pattern for a steamcmd log that ended signed in. */
-export const STEAM_SIGNED_IN = "Waiting for user info\\.\\.\\..*OK";
+/**
+ * grep -E pattern, over the steamcmd log joined into one line, for a log that ended signed in:
+ * "Waiting for user info..." and then its OK, with any text between that has no "..." (so the
+ * OK of a later step, «Unloading Steam API...OK», doesn't count).
+ */
+export const STEAM_SIGNED_IN = "Waiting for user info\\.\\.\\.([^.]|\\.[^.]|\\.\\.[^.])*\\.{0,2}OK";
 
 /**
  * Signs steamcmd in: with the stored session, else with the account's name and password (and
@@ -173,8 +177,11 @@ export function signInScript(): string[] {
     // the ::error below is glued to it and GitHub doesn't make it an annotation.
     "  printf '\\033[0m\\n'",
     // Signed in once steamcmd has the user's info. Newer steamcmd prints other waits between
-    // "Waiting for user info..." and its OK («...Waiting for compat in post-logon took: 0.1sOK»).
-    `  grep -aqE "${STEAM_SIGNED_IN}" "$log"`,
+    // "Waiting for user info..." and its OK («...Waiting for compat in post-logon took: 0.1sOK»),
+    // sometimes with the OK on the next line, so the log is read as one line. A FAILED or ERROR
+    // between the two is not a sign-in.
+    // (No grep -q at the end of a pipe: under pipefail its early exit can fail the pipe.)
+    `  m=$(tr -d '\\n' < "$log" | grep -aoE "${STEAM_SIGNED_IN}") && [[ "$m" != *FAIL* && "$m" != *ERROR* ]]`,
     "}",
     "ok=",
     'if [ -n "${STEAM_SESSION:-}" ] && [ -n "${STEAM_SESSION_KEY:-}" ]; then',
