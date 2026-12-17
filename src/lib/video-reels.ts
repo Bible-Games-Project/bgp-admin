@@ -163,7 +163,7 @@ export function buildBriefPrompt(
       ? `These days already have a reel scheduled: ${alreadyScheduled.map(dayLabel).join(", ")}. Leave them as they are.`
       : "",
     "",
-    "The team sets the pace of the posts and may have scheduled reels themselves. Before you make anything, check what this game already has scheduled (its log in tools/shorts/published.json or scripts/reels/schedule.json, or the Upload-Post schedule): don't make a reel for a day that already has one, and don't move or cancel anything that is scheduled.",
+    "The team sets the pace of the posts and may have scheduled reels themselves. Before you make anything, check what this game already has scheduled (its log in tools/shorts/published.json, scripts/reels/schedule.json or video/schedule.json, or the Upload-Post schedule): don't make a reel for a day that already has one, and don't move or cancel anything that is scheduled.",
     "",
     format.trim()
       ? `Our reel format:\n${format.trim()}`

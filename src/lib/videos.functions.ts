@@ -21,6 +21,8 @@ import {
   PUBLISHED_PATH,
   REELS_SCHEDULE_PATH,
   SHORTS_PATH,
+  VIDEO_CONFIG_PATH,
+  VIDEO_SCHEDULE_PATH,
   scheduledReels,
 } from "@/lib/scheduled-reels";
 import { MAX_PROMPT_CHARS, budgetExhaustedMessage, isActiveTurn } from "@/lib/agent";
@@ -406,11 +408,22 @@ export const getScheduledReels = createServerFn({ method: "GET" })
     if (error) throw new Error(error.message);
     if (!app || !isWebGame(app) || isSelfRepo(app.github_owner, app.github_repo))
       return { hasRepo: false as const };
-    const [published, channel, shorts, reelsSchedule, previewUrl, metrics] = await Promise.all([
+    const [
+      published,
+      channel,
+      shorts,
+      reelsSchedule,
+      videoSchedule,
+      videoConfig,
+      previewUrl,
+      metrics,
+    ] = await Promise.all([
       repoJson(app, PUBLISHED_PATH),
       repoJson(app, CHANNEL_PATH),
       repoJson(app, SHORTS_PATH),
       repoJson(app, REELS_SCHEDULE_PATH).catch(() => undefined),
+      repoJson(app, VIDEO_SCHEDULE_PATH).catch(() => undefined),
+      repoJson(app, VIDEO_CONFIG_PATH).catch(() => undefined),
       previewUrlFor(app).catch(() => null),
       // The reels show even when their numbers can't be read.
       metricsOfApp(app.id).catch(() => ({
@@ -422,9 +435,12 @@ export const getScheduledReels = createServerFn({ method: "GET" })
     ]);
     return {
       hasRepo: true as const,
-      hasLog: published !== undefined || reelsSchedule !== undefined,
+      hasLog: published !== undefined || reelsSchedule !== undefined || videoSchedule !== undefined,
       metrics,
-      ...scheduledReels(published, channel, previewUrl, new Date(), shorts, reelsSchedule),
+      ...scheduledReels(published, channel, previewUrl, new Date(), shorts, reelsSchedule, {
+        schedule: videoSchedule,
+        config: videoConfig,
+      }),
     };
   });
 

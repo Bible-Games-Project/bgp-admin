@@ -12,6 +12,7 @@ import {
   CHANNEL_PATH,
   PUBLISHED_PATH,
   REELS_SCHEDULE_PATH,
+  VIDEO_SCHEDULE_PATH,
   scheduledReels,
 } from "@/lib/scheduled-reels";
 import {
@@ -29,7 +30,7 @@ import {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const db = () => supabaseAdmin as any;
 const nowIso = () => new Date().toISOString();
-/** GitHub reads a run makes at most besides the Upload-Post calls (three a game with a log). */
+/** GitHub reads a run makes at most besides the Upload-Post calls (four a game with a log). */
 const MAX_GITHUB_CALLS = 18;
 
 export class KeyRejected extends Error {
@@ -141,16 +142,20 @@ export async function refreshReelMetrics({
   const rows: MetricsRow[] = [];
   let rejected: KeyRejected | null = null;
   for (const app of games) {
-    if (rejected || githubCalls + 3 > MAX_GITHUB_CALLS || budget.calls >= MAX_CALLS_A_RUN) break;
-    githubCalls += 2;
-    const [published, reelsSchedule] = await Promise.all([
+    if (rejected || githubCalls + 4 > MAX_GITHUB_CALLS || budget.calls >= MAX_CALLS_A_RUN) break;
+    githubCalls += 3;
+    const [published, reelsSchedule, videoSchedule] = await Promise.all([
       repoJson(app, PUBLISHED_PATH).catch(() => undefined),
       repoJson(app, REELS_SCHEDULE_PATH).catch(() => undefined),
+      repoJson(app, VIDEO_SCHEDULE_PATH).catch(() => undefined),
     ]);
-    if (published === undefined && reelsSchedule === undefined) continue;
+    if (published === undefined && reelsSchedule === undefined && videoSchedule === undefined)
+      continue;
     githubCalls += 1;
     const channel = await repoJson(app, CHANNEL_PATH).catch(() => undefined);
-    const { past } = scheduledReels(published, channel, null, now, undefined, reelsSchedule);
+    const { past } = scheduledReels(published, channel, null, now, undefined, reelsSchedule, {
+      schedule: videoSchedule,
+    });
     const mine = known.filter((k) => k.app_id === app.id);
     const due = reelsToRefresh(
       past,

@@ -5,7 +5,8 @@
 // profile the game uses. The console reads both from GitHub, so it needs no Upload-Post key:
 // it shows what the Build chat scheduled. A post changed by hand on Upload-Post's website
 // doesn't show here. Games that schedule with their own script and keep another log (Exodus's
-// scripts/reels/schedule.json, REELS_SCHEDULE_PATH below) show from that log too.
+// scripts/reels/schedule.json, REELS_SCHEDULE_PATH below, and Didactic Jesus Game's
+// video/schedule.json, VIDEO_SCHEDULE_PATH below) show from that log too.
 //
 // The page shows them in a side bar, all of them: the shorts the game has made
 // (tools/shorts/shorts.json) that aren't scheduled yet ("Testing", for the team to pick), the
@@ -117,9 +118,11 @@ export function scheduledReels(
   now: Date,
   shortsRaw?: unknown,
   reelsSchedule?: unknown,
+  video?: VideoLog,
 ): ScheduledReels {
   const channel = readChannel(channelRaw);
   const other = otherLog(reelsSchedule);
+  const own = videoLog(video);
   const preview = previewUrl ? previewUrl.replace(/\/+$/, "") : null;
   // Each short's number, its place in shorts.json (counting each id once), and its title.
   const made = new Map<string, { number: number; title: string }>();
@@ -194,6 +197,27 @@ export function scheduledReels(
       jobs: job ? [job] : [],
     });
   }
+  // Didactic Jesus Game's log: one entry per short and day, for the networks of video/config.json.
+  for (const e of own.posts) {
+    const profile = own.profile || channel.profile;
+    const key = `${e.id}|${e.at}|${profile ?? ""}`;
+    const post = byKey.get(key);
+    if (post) {
+      if (e.job && !post.jobs.includes(e.job)) post.jobs.push(e.job);
+      continue;
+    }
+    byKey.set(key, {
+      id: e.id,
+      number: made.get(e.id)?.number ?? null,
+      title: e.title || made.get(e.id)?.title || e.id,
+      at: new Date(e.at).toISOString(),
+      platforms: [...own.platforms],
+      profile,
+      videoUrl: preview ? `${preview}/review/${encodeURIComponent(e.id)}.mp4` : null,
+      thumbnailUrl: preview ? `${preview}/review/${encodeURIComponent(e.id)}.jpg` : null,
+      jobs: e.job ? [e.job] : [],
+    });
+  }
   const posts = [...byKey.values()];
   const nowMs = now.getTime();
   const scheduledIds = new Set(posts.map((p) => p.id));
@@ -220,7 +244,47 @@ export function scheduledReels(
       .slice(0, MAX_PAST),
     unscheduled: unscheduled.slice(0, MAX_UNSCHEDULED),
     timeZone: channel.timeZone,
-    profile: channel.profile ?? other.profile,
+    profile: channel.profile ?? other.profile ?? own.profile,
+  };
+}
+
+/**
+ * Didactic Jesus Game's log (video/schedule.mjs): video/schedule.json, a list of
+ * `{ date: "2026-12-20", time: "23:00", id, title, job_id }` with the time in UTC, and the
+ * Upload-Post profile and networks in video/config.json (`uploadPost.profile`, `.platforms`).
+ * Its videos and first frames are on the preview at review/<id>.mp4 and .jpg.
+ */
+export const VIDEO_SCHEDULE_PATH = "video/schedule.json";
+export const VIDEO_CONFIG_PATH = "video/config.json";
+export type VideoLog = { schedule: unknown; config?: unknown };
+
+/** That log's posts (when each comes out, in ms) and its profile and networks. */
+function videoLog(raw?: VideoLog) {
+  const posts: { id: string; at: number; title: string; job: string }[] = [];
+  for (const item of Array.isArray(raw?.schedule) ? raw.schedule : []) {
+    if (!item || typeof item !== "object") continue;
+    const e = item as Record<string, unknown>;
+    if (e.cancelled) continue;
+    const id = shortId(e.id);
+    const date = str(e.date, 20);
+    const time = str(e.time, 10) || "00:00";
+    if (!id || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time)) continue;
+    const at = Date.parse(`${date}T${time}:00Z`);
+    if (Number.isNaN(at)) continue;
+    posts.push({ id, at, title: postTitle(str(e.title, 300)), job: cleanJob(e.job_id ?? e.job) });
+  }
+  const config =
+    raw?.config && typeof raw.config === "object" ? (raw.config as Record<string, unknown>) : {};
+  const up =
+    config.uploadPost && typeof config.uploadPost === "object"
+      ? (config.uploadPost as Record<string, unknown>)
+      : {};
+  return {
+    posts,
+    profile: str(up.profile, 100) || null,
+    platforms: (Array.isArray(up.platforms) ? up.platforms : [])
+      .map((p) => str(p, 30).toLowerCase())
+      .filter(Boolean),
   };
 }
 
@@ -323,13 +387,14 @@ const utcDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
 /**
  * The days (YYYY-MM-DD, UTC) that already have a reel coming out, from the game's logs:
- * published.json (cancelled posts and another account's left out, as on the page) and
- * scripts/reels/schedule.json. Sorted, each day once.
+ * published.json (cancelled posts and another account's left out, as on the page),
+ * scripts/reels/schedule.json and video/schedule.json. Sorted, each day once.
  */
 export function scheduledPostDays(
   published: unknown,
   channelRaw: unknown,
   reelsSchedule: unknown,
+  videoSchedule?: unknown,
 ): string[] {
   const days = new Set<string>();
   const channel = readChannel(channelRaw);
@@ -353,5 +418,6 @@ export function scheduledPostDays(
     const at = Date.parse(str(e.date ?? e.at, 40));
     if (!Number.isNaN(at)) days.add(utcDay(at));
   }
+  for (const e of videoLog({ schedule: videoSchedule }).posts) days.add(utcDay(e.at));
   return [...days].sort();
 }

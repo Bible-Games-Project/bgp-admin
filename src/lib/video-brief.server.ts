@@ -20,6 +20,7 @@ import {
   PUBLISHED_PATH,
   REELS_SCHEDULE_PATH,
   scheduledPostDays,
+  VIDEO_SCHEDULE_PATH,
 } from "@/lib/scheduled-reels";
 import {
   REELS_BRIEF_PURPOSE,
@@ -96,12 +97,13 @@ async function scheduledDaysOf(app: {
   default_ref: string | null;
 }) {
   try {
-    const [published, channel, schedule] = await Promise.all([
+    const [published, channel, schedule, videoSchedule] = await Promise.all([
       repoJson(app, PUBLISHED_PATH),
       repoJson(app, CHANNEL_PATH),
       repoJson(app, REELS_SCHEDULE_PATH),
+      repoJson(app, VIDEO_SCHEDULE_PATH),
     ]);
-    return scheduledPostDays(published, channel, schedule);
+    return scheduledPostDays(published, channel, schedule, videoSchedule);
   } catch {
     return null;
   }

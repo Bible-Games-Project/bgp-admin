@@ -339,3 +339,79 @@ describe("days that already have a reel", () => {
     expect(scheduledPostDays({}, null, { posts: "x" })).toEqual([]);
   });
 });
+
+describe("Didactic Jesus Game's log (video/schedule.json)", () => {
+  const djgPreview = "https://bgp-didactic-jesus-game-android.pages.dev";
+  const schedule = [
+    {
+      date: "2026-12-20",
+      time: "23:00",
+      id: "cana-jars",
+      title: "How much wine did Jesus really make at Cana? 🍷",
+      job_id: "7ad3d9815b8e47c6b941edceda45a20b",
+      at: "2026-12-16T14:49:19.153Z",
+    },
+    {
+      date: "2026-12-16",
+      time: "23:00",
+      id: "magi-how-many",
+      title: "How many wise men really came to Jesus? 🌟",
+      job_id: "23aa15cf85234259b11289ef7adf5773",
+      at: "2026-12-15T14:59:00.561Z",
+    },
+    { date: "20 Dec", time: "23:00", id: "bad-date", title: "x" },
+    { date: "2026-12-21", time: "23:00", id: "../escape", title: "x" },
+  ];
+  const config = {
+    uploadPost: {
+      profile: "Brand_2_BibleFun",
+      platforms: ["youtube", "tiktok", "instagram", "facebook", "pinterest"],
+    },
+  };
+  const at = new Date("2026-12-17T09:00:00Z");
+
+  test("shows its posts at their UTC time, with the networks and profile of video/config.json", () => {
+    const r = scheduledReels(undefined, undefined, djgPreview, at, undefined, undefined, {
+      schedule,
+      config,
+    });
+    expect(r.upcoming).toEqual([
+      {
+        id: "cana-jars",
+        number: null,
+        title: "How much wine did Jesus really make at Cana? 🍷",
+        at: "2026-12-20T23:00:00.000Z",
+        platforms: ["youtube", "tiktok", "instagram", "facebook", "pinterest"],
+        profile: "Brand_2_BibleFun",
+        videoUrl: `${djgPreview}/review/cana-jars.mp4`,
+        thumbnailUrl: `${djgPreview}/review/cana-jars.jpg`,
+        jobs: ["7ad3d9815b8e47c6b941edceda45a20b"],
+      },
+    ]);
+    expect(r.past.map((p) => p.id)).toEqual(["magi-how-many"]);
+    expect(r.profile).toBe("Brand_2_BibleFun");
+  });
+
+  test("without video/config.json the posts still show, with no networks", () => {
+    const r = scheduledReels(undefined, undefined, null, at, undefined, undefined, { schedule });
+    expect(r.upcoming[0].platforms).toEqual([]);
+    expect(r.upcoming[0].videoUrl).toBeNull();
+    expect(r.profile).toBeNull();
+  });
+
+  test("anything that isn't a list shows nothing", () => {
+    const r = scheduledReels(undefined, undefined, djgPreview, at, undefined, undefined, {
+      schedule: { posts: [] },
+      config: "nope",
+    });
+    expect(r.upcoming).toEqual([]);
+    expect(r.past).toEqual([]);
+  });
+
+  test("its days count as taken for the daily brief", () => {
+    expect(scheduledPostDays(undefined, undefined, undefined, schedule)).toEqual([
+      "2026-12-16",
+      "2026-12-20",
+    ]);
+  });
+});

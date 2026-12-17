@@ -111,7 +111,7 @@ export function ScheduledReels({ appId, appName }: { appId: string; appName: str
               <p className="text-sm text-muted-foreground">
                 {data.hasLog
                   ? "Nothing scheduled from now on."
-                  : `Nothing scheduled yet. When ${appName}'s Build chat schedules reels at Upload-Post, they show here, as long as it keeps them in tools/shorts/published.json like Eden to Heaven does. If it schedules them some other way, ask it in the chat to keep that file.`}
+                  : `Nothing scheduled yet. When ${appName}'s Build chat schedules reels at Upload-Post, they show here, as long as it keeps them in tools/shorts/published.json like Eden to Heaven does (or video/schedule.json like Didactic Jesus Game). If it schedules them some other way, ask it in the chat to keep one of those files.`}
               </p>
             ) : (
               data.upcoming.map((post) => (
