@@ -9,7 +9,7 @@ import { AscError, createAscApi, findAscApp } from "./asc.server";
 import { playStoreUrl, steamStoreUrl } from "./app-kind";
 import { PlayError, createPlayApi, type PlayApi } from "./google-play.server";
 import { PlayReportsError, createPlayReports } from "./income.server";
-import { STEAM_LANGUAGES } from "./steam.server";
+import { STEAM_LANGUAGES, fetchSteamReviewPage } from "./steam.server";
 import {
   type CountryRating,
   type ReviewReply,
@@ -323,12 +323,14 @@ export async function readSteamReviews(appId: number): Promise<StoreReviews> {
     let cursor = "*";
     let verdict: StoreReviews["steam"];
     for (let page = 0; page < MAX_STEAM_PAGES; page++) {
-      const res = await fetch(
-        `https://store.steampowered.com/appreviews/${appId}?json=1&filter=recent&language=all&purchase_type=all&review_type=all&num_per_page=100&cursor=${encodeURIComponent(cursor)}`,
-        { headers: { "User-Agent": "bgp-admin" } },
-      );
-      if (!res.ok) throw new Error(`Steam answered ${res.status}. Try again in a minute.`);
-      const json: any = await res.json();
+      const json = await fetchSteamReviewPage(appId, {
+        filter: "recent",
+        language: "all",
+        purchase_type: "all",
+        review_type: "all",
+        num_per_page: "100",
+        cursor,
+      });
       if (json.success !== 1) return { ...base, found: false, storeUrl: null };
       verdict ??= steamVerdict(json);
       const batch = steamReviews(json, appId, (name) => steamLanguageLabels.get(name));

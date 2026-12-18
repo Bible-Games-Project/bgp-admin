@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { bbcodeToText, describeSteamItem, steamIconUrl } from "./steam.server";
+import {
+  bbcodeToText,
+  describeSteamItem,
+  fetchSteamReviewPage,
+  steamIconUrl,
+} from "./steam.server";
 
 // Trimmed from IStoreBrowseService/GetItems for The Lost Sheep (2298350) and True
 // Christ (4244150) on 2026-09-29. The Lost Sheep's store capsules predate Steam's
@@ -30,7 +35,9 @@ const lostSheep = {
       { filename: "steam/apps/2298350/ss_b.jpg?t=1755004882", ordinal: 2 },
       { filename: "steam/apps/2298350/ss_a.jpg?t=1755004882", ordinal: 1 },
     ],
-    mature_content_screenshots: [{ filename: "steam/apps/2298350/ss_c.jpg?t=1755004882", ordinal: 3 }],
+    mature_content_screenshots: [
+      { filename: "steam/apps/2298350/ss_c.jpg?t=1755004882", ordinal: 3 },
+    ],
   },
   trailers: { highlights: [{ trailer_name: "Trailer Oficial" }] },
   supported_languages: [
@@ -68,7 +75,12 @@ describe("describeSteamItem", () => {
 
   test("flags the store images still at the pre-2024 size", () => {
     const outdated = page.capsules.filter((c) => c.outdated).map((c) => c.label);
-    expect(outdated).toEqual(["Header capsule", "Small capsule", "Main capsule", "Vertical capsule"]);
+    expect(outdated).toEqual([
+      "Header capsule",
+      "Small capsule",
+      "Main capsule",
+      "Vertical capsule",
+    ]);
     expect(page.capsules.find((c) => c.label === "Library hero")?.outdated).toBe(false);
   });
 
@@ -108,18 +120,63 @@ describe("describeSteamItem", () => {
     expect(tc.price).toBeNull();
     expect(tc.capsules.some((c) => c.outdated)).toBe(false);
     // Images it never uploaded are not "outdated", just missing.
-    expect(tc.capsules.find((c) => c.label === "Vertical capsule")).toMatchObject({ url: null, outdated: false });
+    expect(tc.capsules.find((c) => c.label === "Vertical capsule")).toMatchObject({
+      url: null,
+      outdated: false,
+    });
     // Unknown language numbers are skipped rather than shown as blanks.
     expect(tc.languages.map((l) => l.api)).toEqual(["english", "brazilian"]);
   });
 });
 
 test("bbcodeToText keeps paragraphs and list items", () => {
-  expect(bbcodeToText(lostSheep.full_description_bbcode)).toBe("The Lost Sheep is a game.\n\n• Explore\n• Pray");
+  expect(bbcodeToText(lostSheep.full_description_bbcode)).toBe(
+    "The Lost Sheep is a game.\n\n• Explore\n• Pray",
+  );
 });
 
 test("steamIconUrl points at the community icon", () => {
   expect(steamIconUrl(lostSheep)).toBe(
     "https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/2298350/1b3811078e476537576905072e9293c9f69dc404.jpg",
   );
+});
+
+describe("Steam review pages", () => {
+  const page = { success: 1, query_summary: { total_reviews: 24 }, reviews: [], cursor: "x" };
+  const json = () =>
+    new Response(JSON.stringify(page), { headers: { "content-type": "application/json" } });
+  const home = () =>
+    new Response(null, { status: 302, headers: { location: "https://store.steampowered.com/" } });
+  const html = () =>
+    new Response("<!DOCTYPE html>", { headers: { "content-type": "text/html; charset=UTF-8" } });
+
+  test("reads the store page's own endpoint first", async () => {
+    const urls: string[] = [];
+    const got = await fetchSteamReviewPage(2138140, { cursor: "*", num_per_page: "100" }, (async (
+      url: string,
+    ) => {
+      urls.push(url);
+      return json();
+    }) as unknown as typeof fetch);
+    expect(got).toEqual(page);
+    expect(urls).toEqual([
+      "https://store.steampowered.com/ajaxappreviews/2138140?json=1&cursor=*&num_per_page=100",
+    ]);
+  });
+
+  test("falls back to /appreviews when the other one stops answering JSON", async () => {
+    const answers = [html(), json()];
+    const got = await fetchSteamReviewPage(
+      2138140,
+      {},
+      (async () => answers.shift()!) as unknown as typeof fetch,
+    );
+    expect(got).toEqual(page);
+  });
+
+  test("a redirect to the store's home page is a clear message, not a JSON error", async () => {
+    await expect(
+      fetchSteamReviewPage(2138140, {}, (async () => home()) as unknown as typeof fetch),
+    ).rejects.toThrow("Steam sent the store's home page instead of the reviews. Try again");
+  });
 });

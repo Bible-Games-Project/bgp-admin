@@ -24,7 +24,7 @@ import {
   playApiReviews,
   steamReviews,
 } from "./reviews";
-import { STEAM_LANGUAGES } from "./steam.server";
+import { STEAM_LANGUAGES, fetchSteamReviewPage } from "./steam.server";
 import { sendTelegram, telegramChatId, telegramToken } from "./telegram.server";
 
 /**
@@ -272,10 +272,13 @@ const CHECK_RUNNERS: Record<M.CheckKey, Check> = {
       reviewsCheck("steam", ctx, prev, async () => {
         const fetched: Record<string, StoreReview[]> = {};
         for (const app of steamGames(ctx)) {
-          const json = await getJson(
-            `https://store.steampowered.com/appreviews/${app.steam}?json=1&filter=recent&language=all&purchase_type=all&review_type=all&num_per_page=50`,
-            { headers: { "User-Agent": "bgp-admin" } },
-          );
+          const json = await fetchSteamReviewPage(app.steam!, {
+            filter: "recent",
+            language: "all",
+            purchase_type: "all",
+            review_type: "all",
+            num_per_page: "50",
+          });
           if (json.success !== 1) continue;
           fetched[app.id] = steamReviews(json, app.steam!, (name) => steamLanguageLabels.get(name));
         }

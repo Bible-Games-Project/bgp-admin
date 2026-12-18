@@ -8,6 +8,37 @@ const GET_ITEMS = "https://api.steampowered.com/IStoreBrowseService/GetItems/v1"
 const STORE_ASSETS = "https://shared.akamai.steamstatic.com/store_item_assets/";
 const COMMUNITY_ICONS = "https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/";
 
+/**
+ * One page of a game's Steam reviews (`success`, `query_summary`, `reviews`, `cursor`).
+ * Steam's documented /appreviews/<appid>?json=1 started answering every app with a redirect
+ * to the store's home page in December 2026; /ajaxappreviews/<appid>?json=1, what the store
+ * page itself calls, gives the same JSON. Both are tried, newest first, so either can go away.
+ */
+export async function fetchSteamReviewPage(
+  appId: number,
+  query: Record<string, string>,
+  fetchFn: typeof fetch = fetch,
+): Promise<any> {
+  const params = new URLSearchParams({ json: "1", ...query }).toString();
+  let problem = "";
+  for (const path of ["ajaxappreviews", "appreviews"]) {
+    const res = await fetchFn(`https://store.steampowered.com/${path}/${appId}?${params}`, {
+      headers: { "User-Agent": "bgp-admin" },
+      redirect: "manual",
+    });
+    const type = res.headers.get("content-type") ?? "";
+    if (res.ok && type.includes("json")) return res.json();
+    await res.body?.cancel();
+    problem ||=
+      res.status >= 300 && res.status < 400
+        ? "Steam sent the store's home page instead of the reviews."
+        : res.ok
+          ? "Steam sent a web page instead of the reviews."
+          : `Steam answered ${res.status}.`;
+  }
+  throw new Error(`${problem} Try again in a few minutes.`);
+}
+
 /** Steam's ELanguage numbers, the name its API expects, and a readable label. */
 export const STEAM_LANGUAGES: Record<number, { api: string; label: string }> = {
   0: { api: "english", label: "English" },
