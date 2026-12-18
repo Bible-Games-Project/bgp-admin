@@ -6,8 +6,11 @@ import {
   appStoreReviews,
   averageStars,
   countryName,
+  gameBaseName,
+  gameGroups,
   languageName,
   mergePlayReviews,
+  parseAppFilter,
   playApiReviews,
   playPageRatingCount,
   playReportReviews,
@@ -320,5 +323,39 @@ describe("sentiment", () => {
   test("averages only reviews with stars", () => {
     expect(averageStars([{ stars: 5 }, { stars: 2 }, { stars: null }])).toBe(3.5);
     expect(averageStars([{ stars: null }])).toBeNull();
+  });
+});
+
+describe("games with several apps", () => {
+  const apps = [
+    { id: "a", name: "Didactic Jesus Game" },
+    { id: "b", name: "Didactic Jesus Game (Full)" },
+    { id: "c", name: "Didactic Jesus Game (Steam)" },
+    { id: "d", name: "Didactic Jesus Game Demo (Android)" },
+    { id: "e", name: "The Lost Sheep" },
+    { id: "f", name: "The Lost Sheep (Steam)" },
+    { id: "g", name: "Bibledoo" },
+    { id: "h", name: "Exodus: The Escape" },
+  ];
+
+  test("the game's name without the version", () => {
+    expect(gameBaseName("Didactic Jesus Game Demo (Android)")).toBe("Didactic Jesus Game");
+    expect(gameBaseName("Didactic Jesus Game (Full)")).toBe("Didactic Jesus Game");
+    expect(gameBaseName("Exodus: The Escape")).toBe("Exodus: The Escape");
+    expect(gameBaseName("Steam")).toBe("Steam");
+  });
+
+  test("groups only the games with more than one app", () => {
+    expect(gameGroups(apps)).toEqual([
+      { name: "Didactic Jesus Game", ids: ["a", "b", "c", "d"] },
+      { name: "The Lost Sheep", ids: ["e", "f"] },
+    ]);
+  });
+
+  test("?app= takes one ID or several, and drops the ones that are gone", () => {
+    const known = apps.map((a) => a.id);
+    expect(parseAppFilter("b", known)).toEqual(["b"]);
+    expect(parseAppFilter("d,a,zz", known)).toEqual(["a", "d"]);
+    expect(parseAppFilter(undefined, known)).toEqual([]);
   });
 });

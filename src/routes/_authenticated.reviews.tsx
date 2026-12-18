@@ -5,10 +5,11 @@ import { Loader2 } from "lucide-react";
 import { ReviewsView, type ReviewsApp } from "@/components/ReviewsView";
 import { appStoreIds, isOnAnyStore } from "@/lib/app-kind";
 import { listApps } from "@/lib/apps.functions";
+import { parseAppFilter } from "@/lib/reviews";
 import { isCurrentUserAdmin } from "@/lib/deploy.functions";
 
 export const Route = createFileRoute("/_authenticated/reviews")({
-  // ?app= picks one game, e.g. from the Reviews button on a game's page. Home's "Reply"
+  // ?app= picks one game (or several, comma-separated), e.g. from the Reviews button on a game's page. Home's "Reply"
   // button also asks for the reviews waiting for a reply (?waiting=1), the bad ones
   // first (?sentiment=negative).
   validateSearch: (
@@ -77,9 +78,12 @@ function ReviewsPage() {
       <ReviewsView
         apps={apps}
         // A game that is gone, or not on any store, is not in the list: show them all.
-        appFilter={apps.some((a) => a.id === search.app) ? search.app! : "all"}
-        onAppFilterChange={(id) =>
-          navigate({ search: id === "all" ? {} : { app: id }, replace: true })
+        appFilter={parseAppFilter(
+          search.app,
+          apps.map((a) => a.id),
+        )}
+        onAppFilterChange={(ids) =>
+          navigate({ search: ids.length ? { app: ids.join(",") } : {}, replace: true })
         }
         initialSentiment={search.sentiment ?? "all"}
         initialWaitingOnly={search.waiting === "1"}

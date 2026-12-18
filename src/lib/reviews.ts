@@ -590,3 +590,46 @@ function reviewIdOf(link: string): string | null {
 function secondsOf(timestamp: { seconds?: string | number } | undefined): number {
   return Number(timestamp?.seconds ?? 0) * 1000;
 }
+
+/** Words that tell versions of one game apart, at the end of its name: «X Demo (Android)». */
+const VERSION_WORDS = /\s+(demo|full|lite|free|pro|android|ios|iphone|ipad|steam|pc|mac|web)$/i;
+
+/** The game a console app is a version of: its name without «(Steam)», «Demo», «Full»… */
+export function gameBaseName(name: string): string {
+  let base = name.replace(/\s*[([][^)\]]*[)\]]\s*/g, " ").trim();
+  for (let prev = ""; prev !== base; ) {
+    prev = base;
+    base = base
+      .replace(VERSION_WORDS, "")
+      .replace(/[\s:–—-]+$/, "")
+      .trim();
+  }
+  return base || name.trim();
+}
+
+/**
+ * The games with more than one app in the console (the iPhone one, the Android full and
+ * demo, the Steam one…), so they can be picked together. Sorted by name; apps in the
+ * order given.
+ */
+export function gameGroups(
+  apps: { id: string; name: string }[],
+): { name: string; ids: string[] }[] {
+  const byBase = new Map<string, { name: string; ids: string[] }>();
+  for (const app of apps) {
+    const name = gameBaseName(app.name);
+    const key = name.toLowerCase();
+    const group = byBase.get(key) ?? { name, ids: [] };
+    group.ids.push(app.id);
+    byBase.set(key, group);
+  }
+  return [...byBase.values()]
+    .filter((g) => g.ids.length > 1)
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** The ?app= of the Reviews page: one console app ID, or several separated by commas. */
+export function parseAppFilter(value: string | undefined, known: string[]): string[] {
+  const ids = new Set((value ?? "").split(",").map((s) => s.trim()));
+  return known.filter((id) => ids.has(id));
+}

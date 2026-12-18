@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import {
+  ChevronDown,
   ExternalLink,
   Languages,
   Loader2,
@@ -15,6 +16,14 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -52,6 +61,7 @@ import {
   averageStars,
   awaitsReply,
   canReplyFromConsole,
+  gameGroups,
   sentimentOf,
   sumAppStoreRatings,
 } from "@/lib/reviews";
@@ -207,8 +217,9 @@ export function ReviewsView({
 }: {
   apps: ReviewsApp[];
   /** A game's id, or "all". */
-  appFilter: string;
-  onAppFilterChange: (appId: string) => void;
+  /** The console apps picked; none is every game. */
+  appFilter: string[];
+  onAppFilterChange: (appIds: string[]) => void;
   /** Filters to start with, e.g. from Home's "Reply" button. */
   initialSentiment?: Sentiment | "all";
   initialWaitingOnly?: boolean;
@@ -237,7 +248,7 @@ export function ReviewsView({
     .sort((a, b) => b.review.date.localeCompare(a.review.date));
   const visible = all.filter(
     ({ review, app }) =>
-      (appFilter === "all" || app.id === appFilter) &&
+      (!appFilter.length || appFilter.includes(app.id)) &&
       (storeFilter === "all" || review.store === storeFilter) &&
       (sentiment === "all" || sentimentOf(review) === sentiment) &&
       (!waitingOnly || awaitsReply(review)),
@@ -346,19 +357,7 @@ export function ReviewsView({
             )}
           </h3>
           {many && (
-            <Select value={appFilter} onValueChange={filter(onAppFilterChange)}>
-              <SelectTrigger className="w-full sm:w-52">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All games</SelectItem>
-                {apps.map((a) => (
-                  <SelectItem key={a.id} value={a.id}>
-                    {a.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <GamePicker apps={apps} selected={appFilter} onChange={filter(onAppFilterChange)} />
           )}
           {stores.length > 1 && (
             <Select
@@ -675,9 +674,10 @@ function RatingsTable({
   apps: ReviewsApp[];
   sources: Source[];
   ratings: ReturnType<typeof useAppStoreRatings>;
-  selected: string;
-  onSelect: (appId: string) => void;
+  selected: string[];
+  onSelect: (appIds: string[]) => void;
 }) {
+  const only = (id: string) => selected.length === 1 && selected[0] === id;
   return (
     <Card>
       <CardContent className="p-0">
@@ -701,12 +701,10 @@ function RatingsTable({
               return (
                 <TableRow
                   key={app.id}
-                  onClick={() => onSelect(selected === app.id ? "all" : app.id)}
-                  className={cn("cursor-pointer", selected === app.id && "bg-muted/60")}
+                  onClick={() => onSelect(only(app.id) ? [] : [app.id])}
+                  className={cn("cursor-pointer", selected.includes(app.id) && "bg-muted/60")}
                   title={
-                    selected === app.id
-                      ? "Show every game's reviews"
-                      : "Show only this game's reviews"
+                    only(app.id) ? "Show every game's reviews" : "Show only this game's reviews"
                   }
                 >
                   <TableCell className="text-sm font-medium">{app.name}</TableCell>
@@ -1007,4 +1005,95 @@ function ReplyBox({ review, appId }: { review: StoreReview; appId: string }) {
       </a>
     </Button>
   ) : null;
+}
+
+/**
+ * Which games the reviews below are from: every game, one, or several at once, e.g. all
+ * the versions of one game (iPhone, Android full and demo, Steam), listed first.
+ */
+function GamePicker({
+  apps,
+  selected,
+  onChange,
+}: {
+  apps: ReviewsApp[];
+  selected: string[];
+  onChange: (appIds: string[]) => void;
+}) {
+  const groups = useMemo(() => gameGroups(apps), [apps]);
+  const picked = new Set(selected);
+  const has = (ids: string[]) => ids.every((id) => picked.has(id));
+  // Kept in the apps' order, so the URL doesn't depend on the order they were ticked.
+  const set = (next: Set<string>) =>
+    onChange(next.size === apps.length ? [] : apps.filter((a) => next.has(a.id)).map((a) => a.id));
+  const toggle = (ids: string[], on: boolean) => {
+    const next = new Set(picked);
+    ids.forEach((id) => (on ? next.add(id) : next.delete(id)));
+    set(next);
+  };
+  const group = groups.find(
+    (g) => g.ids.length === selected.length && g.ids.every((id) => picked.has(id)),
+  );
+  const label = !selected.length
+    ? "All games"
+    : group
+      ? `${group.name} (all ${group.ids.length})`
+      : selected.length === 1
+        ? (apps.find((a) => a.id === selected[0])?.name ?? "1 game")
+        : `${selected.length} games`;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          className="w-full sm:w-60 h-9 justify-between font-normal"
+        >
+          <span className="truncate">{label}</span>
+          <ChevronDown className="h-4 w-4 opacity-50 shrink-0" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-72 max-h-96 overflow-y-auto">
+        <DropdownMenuCheckboxItem
+          checked={!selected.length}
+          onCheckedChange={() => onChange([])}
+          onSelect={(e) => e.preventDefault()}
+        >
+          All games
+        </DropdownMenuCheckboxItem>
+        {groups.length > 0 && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+              Every version of a game
+            </DropdownMenuLabel>
+            {groups.map((g) => (
+              <DropdownMenuCheckboxItem
+                key={g.name}
+                checked={selected.length > 0 && has(g.ids)}
+                onCheckedChange={(on) => toggle(g.ids, on)}
+                onSelect={(e) => e.preventDefault()}
+              >
+                {g.name} (all {g.ids.length})
+              </DropdownMenuCheckboxItem>
+            ))}
+          </>
+        )}
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+          Apps (tick as many as you like)
+        </DropdownMenuLabel>
+        {apps.map((a) => (
+          <DropdownMenuCheckboxItem
+            key={a.id}
+            checked={picked.has(a.id)}
+            onCheckedChange={(on) => toggle([a.id], on)}
+            onSelect={(e) => e.preventDefault()}
+          >
+            {a.name}
+          </DropdownMenuCheckboxItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
 }
