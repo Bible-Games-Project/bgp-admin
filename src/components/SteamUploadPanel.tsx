@@ -334,6 +334,30 @@ function LastUpload({ info }: { info: SteamUpload }) {
     );
   }
   if (s.last.conclusion !== "success") return null;
+  if (s.notLive) {
+    return (
+      <Notice
+        tone="warn"
+        title={`Last upload: ${when}${s.lastBuildId ? `, build ${s.lastBuildId}` : ""}. It's on Steamworks, but not on the ${info.branch} branch.`}
+      >
+        <p>
+          Steam wouldn't put it on the {info.branch} branch, usually because that branch doesn't
+          exist yet. Once: on Steamworks → Builds, create a branch called{" "}
+          <span className="font-mono">{info.branch}</span>. Then, next to this build, choose{" "}
+          {info.branch} in its branch list → Preview Change → Set Build Live Now. From then on,
+          uploads go to {info.branch} by themselves.
+        </p>
+        <a
+          href={info.buildsUrl}
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex items-center gap-1 mt-1 underline"
+        >
+          Open Builds on Steamworks <ExternalLink className="h-3 w-3" />
+        </a>
+      </Notice>
+    );
+  }
   return (
     <Notice
       title={`Last upload: ${when}${s.lastBuildId ? `, build ${s.lastBuildId}` : ""}, on the ${info.branch} branch.`}

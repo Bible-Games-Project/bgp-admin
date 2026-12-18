@@ -97,6 +97,8 @@ export const STEAM_FAILURES = {
   signIn: "steam-signin",
   build: "steam-build",
   upload: "steam-upload",
+  /** The build is on Steamworks but Steam wouldn't set it live on the branch. */
+  notLive: "steam-not-live",
 } as const;
 export type SteamFailure = (typeof STEAM_FAILURES)[keyof typeof STEAM_FAILURES];
 
@@ -218,9 +220,28 @@ export function signInScript(): string[] {
   ];
 }
 
-/** Uploads windows/ and mac/ to their depots and sets the build live on the branch. */
+/**
+ * Uploads windows/ and mac/ to their depots and sets the build live on the branch. If Steam
+ * won't commit a build that goes live on the branch (the branch doesn't exist on Steamworks
+ * yet, or the account can't set builds live), it uploads it again without going live, so the
+ * build is on Steamworks anyway, and says so with a steam-not-live warning.
+ */
 export function uploadScript(cfg: SteamBuildConfig): string[] {
   const f = STEAM_FAILURES;
+  const vdf = (setLive: boolean) => [
+    "{",
+    `  "AppID" "${cfg.appId}"`,
+    '  "Desc" "$desc"',
+    '  "ContentRoot" "$root"',
+    '  "BuildOutput" "$RUNNER_TEMP/steam-output"',
+    ...(setLive ? ['  "SetLive" "$INPUT_BRANCH"'] : []),
+    '  "Depots"',
+    "  {",
+    `    "${cfg.windowsDepot}" { "FileMapping" { "LocalPath" "windows/*" "DepotPath" "." "recursive" "1" } }`,
+    `    "${cfg.macDepot}" { "FileMapping" { "LocalPath" "mac/*" "DepotPath" "." "recursive" "1" } }`,
+    "  }",
+    "}",
+  ];
   return [
     "set -uo pipefail",
     'root="$RUNNER_TEMP/build" && mkdir -p "$root" "$RUNNER_TEMP/steam-output"',
@@ -228,32 +249,43 @@ export function uploadScript(cfg: SteamBuildConfig): string[] {
     'desc="${INPUT_DESCRIPTION:-}"',
     `[ -n "$desc" ] || desc=${JSON.stringify(cfg.title + " from the console")}" (\${GITHUB_SHA::7})"`,
     'desc="${desc//\\"/}"',
-    'vdf="$RUNNER_TEMP/app_build.vdf"',
-    'cat > "$vdf" <<VDF',
+    'desc="$(printf "%s" "$desc" | tr "\\r\\n" "  ")"',
+    'cat > "$RUNNER_TEMP/app_build.vdf" <<VDF',
     '"AppBuild"',
-    "{",
-    `  "AppID" "${cfg.appId}"`,
-    '  "Desc" "$desc"',
-    '  "ContentRoot" "$root"',
-    '  "BuildOutput" "$RUNNER_TEMP/steam-output"',
-    '  "SetLive" "$INPUT_BRANCH"',
-    '  "Depots"',
-    "  {",
-    `    "${cfg.windowsDepot}" { "FileMapping" { "LocalPath" "windows/*" "DepotPath" "." "recursive" "1" } }`,
-    `    "${cfg.macDepot}" { "FileMapping" { "LocalPath" "mac/*" "DepotPath" "." "recursive" "1" } }`,
-    "  }",
-    "}",
+    ...vdf(true),
     "VDF",
+    'cat > "$RUNNER_TEMP/app_build_nolive.vdf" <<VDF',
+    '"AppBuild"',
+    ...vdf(false),
+    "VDF",
+    // steamcmd's exit code is checked from its log: with bash -e a failing pipeline would end
+    // the step before it says why.
+    "upload() {",
+    '  timeout 3000 steamcmd +@ShutdownOnFailedCommand 1 +@NoPromptForPassword 1 +login "$STEAM_USERNAME" +run_app_build "$1" +quit </dev/null 2>&1 | tee "$2" || true',
+    "  printf '\\033[0m\\n'",
+    "}",
+    'took() { grep -q "Successfully finished AppID" "$1" && ! grep -qE "^ERROR|ERROR!" "$1"; }',
+    'why() { grep -E "ERROR|Failed|FAILED" "$1" | tail -n 3 | sed "s/\\x1b\\[[0-9;]*m//g" | tr "\\n" " "; }',
     'log="$RUNNER_TEMP/upload.log"',
-    'timeout 3000 steamcmd +@ShutdownOnFailedCommand 1 +@NoPromptForPassword 1 +login "$STEAM_USERNAME" +run_app_build "$vdf" +quit </dev/null 2>&1 | tee "$log"',
-    "printf '\\033[0m\\n'",
+    'upload "$RUNNER_TEMP/app_build.vdf" "$log"',
+    "live=1",
+    'if ! took "$log" && grep -q "Failed to commit build" "$log"; then',
+    '  echo "Steam would not commit the build on the ${INPUT_BRANCH} branch: uploading it again without setting it live."',
+    "  live=0",
+    '  log="$RUNNER_TEMP/upload-nolive.log"',
+    '  upload "$RUNNER_TEMP/app_build_nolive.vdf" "$log"',
+    "fi",
     'build=$(grep -oE "BuildID [0-9]+" "$log" | tail -n 1 | grep -oE "[0-9]+" || true)',
-    'if ! grep -q "Successfully finished AppID" "$log" || grep -qE "^ERROR|ERROR!" "$log"; then',
-    '  why=$(grep -E "ERROR|Failed|FAILED" "$log" | tail -n 3 | sed "s/\\x1b\\[[0-9;]*m//g" | tr "\\n" " ")',
-    `  echo "::error title=${f.upload}::Steam did not take the build. \${why}"`,
+    'if ! took "$log"; then',
+    `  echo "::error title=${f.upload}::Steam did not take the build. $(why "$log")"`,
     "  exit 1",
     "fi",
-    'echo "::notice title=steam-build::BuildID ${build} is live on the ${INPUT_BRANCH} branch."',
+    'if [ "$live" = 0 ]; then',
+    `  echo "::warning title=${f.notLive}::BuildID \${build} is on Steamworks, but Steam did not set it live on the \${INPUT_BRANCH} branch."`,
+    '  echo "::notice title=steam-build::BuildID ${build} is on Steamworks, not live on a branch."',
+    "else",
+    '  echo "::notice title=steam-build::BuildID ${build} is live on the ${INPUT_BRANCH} branch."',
+    "fi",
   ];
 }
 
@@ -392,6 +424,8 @@ export type SteamUploadState =
       lastBuildId: string | null;
       lastError: string | null;
       rateLimited: boolean;
+      /** The last upload is on Steamworks, but Steam wouldn't set it live on the branch. */
+      notLive: boolean;
     };
 
 export const isLoginRun = (run: Pick<SteamRun, "title">) => /^sign in/i.test(run.title);
@@ -459,6 +493,7 @@ export function steamUploadState(input: {
     lastBuildId,
     lastError,
     rateLimited: title === STEAM_FAILURES.rateLimit,
+    notLive: isLatestUpload && annotations.some((a) => a.title === STEAM_FAILURES.notLive),
   };
 }
 

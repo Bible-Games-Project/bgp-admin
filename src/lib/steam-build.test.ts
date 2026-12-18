@@ -14,6 +14,7 @@ import {
   steamFailuresFromLog,
   steamBuildFor,
   steamUploadState,
+  uploadScript,
   type SteamRun,
 } from "@/lib/steam-build";
 
@@ -286,7 +287,9 @@ describe("signed-in check", () => {
       ),
     ).toBe(false);
     expect(
-      signedIn(`Waiting for user info...FAILED (No Connection) TOKEN OK\nUnloading Steam API...OK\n`),
+      signedIn(
+        `Waiting for user info...FAILED (No Connection) TOKEN OK\nUnloading Steam API...OK\n`,
+      ),
     ).toBe(false);
   });
 
@@ -302,5 +305,140 @@ describe("signed-in check", () => {
           `${E}ERROR (Account Logon Denied)\n${E}Unloading Steam API...${E}OK\n`,
       ),
     ).toBe(false);
+  });
+});
+
+describe("upload step", () => {
+  // The step's script run by bash -e (as GitHub runs it) with a stand-in steamcmd that prints
+  // what Steam printed on 2026-12-18 for a build set live on a branch that doesn't exist.
+  const E = "\x1b[0m";
+  const head = `${E}Waiting for user info...${E}OK\n${E}[2026-12-18 13:24:12]: Starting AppID 2138140 build (flags 0x0).\n${E}Uploading content...\n`;
+  const commitFailed = `${head}${E}[2026-12-18 13:25:13]: ERROR! Failed to commit build for AppID 2138140 : Failure\n\n${E}Unloading Steam API...${E}OK\n${E}`;
+  const done = (id: string) =>
+    `${head}${E}[2026-12-18 13:26:40]: Successfully finished AppID 2138140 build (BuildID ${id}).\n${E}Unloading Steam API...${E}OK\n${E}`;
+  const denied = `${head}${E}ERROR! Failed to start upload : Access Denied\n${E}`;
+
+  const runStep = (withLive: string, withoutLive: string) => {
+    const tmp = mkdtempSync(join(tmpdir(), "steam-upload-"));
+    const bin = join(tmp, "bin");
+    Bun.spawnSync([
+      "mkdir",
+      "-p",
+      bin,
+      join(tmp, "steam-build"),
+      join(tmp, "pkg/windows"),
+      join(tmp, "pkg/mac"),
+    ]);
+    Bun.spawnSync([
+      "tar",
+      "-czf",
+      join(tmp, "steam-build/steam-build.tgz"),
+      "-C",
+      join(tmp, "pkg"),
+      "windows",
+      "mac",
+    ]);
+    writeFileSync(join(tmp, "live.txt"), withLive);
+    writeFileSync(join(tmp, "nolive.txt"), withoutLive);
+    // steamcmd: the vdf is the argument after +run_app_build; exits 6 on a failure, as Steam's.
+    writeFileSync(
+      join(bin, "steamcmd"),
+      [
+        "#!/bin/bash",
+        'while [ "$1" != "+run_app_build" ]; do shift; done',
+        'cp "$2" "$RUNNER_TEMP/seen-$(basename "$2")"',
+        'if grep -q SetLive "$2"; then out="$RUNNER_TEMP/live.txt"; else out="$RUNNER_TEMP/nolive.txt"; fi',
+        'cat "$out"',
+        'grep -q "Successfully finished" "$out" || exit 6',
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    writeFileSync(join(bin, "timeout"), '#!/bin/bash\nshift\nexec "$@"\n', { mode: 0o755 });
+    const script = uploadScript(djg).join("\n");
+    const r = Bun.spawnSync(["bash", "-e", "-c", script], {
+      env: {
+        PATH: `${bin}:/usr/bin:/bin`,
+        RUNNER_TEMP: tmp,
+        STEAM_USERNAME: "builder",
+        INPUT_BRANCH: "beta",
+        INPUT_DESCRIPTION: 'Added "languages".\nAdded an arrow.',
+        GITHUB_SHA: "c79607bf267eb74e51f748f17392b8f2207c3eab",
+      },
+    });
+    const vdf = (name: string) => {
+      try {
+        return readFileSync(join(tmp, `seen-${name}`), "utf8");
+      } catch {
+        return null;
+      }
+    };
+    return { code: r.exitCode, out: r.stdout.toString(), vdf };
+  };
+
+  test("goes live on the branch", () => {
+    const r = runStep(done("20999001"), "");
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(
+      "::notice title=steam-build::BuildID 20999001 is live on the beta branch.",
+    );
+    expect(r.vdf("app_build.vdf")).toContain('"SetLive" "beta"');
+    expect(r.vdf("app_build_nolive.vdf")).toBeNull();
+  });
+
+  test("the description is one line with no quotes, so the vdf stays valid", () => {
+    const r = runStep(done("1"), "");
+    expect(r.vdf("app_build.vdf")).toContain('"Desc" "Added languages. Added an arrow."');
+  });
+
+  test("Steam won't commit it on the branch: uploaded again without going live, and says so", () => {
+    const r = runStep(commitFailed, done("20999002"));
+    expect(r.code).toBe(0);
+    expect(r.vdf("app_build_nolive.vdf")).not.toContain("SetLive");
+    expect(r.out).toContain(
+      `::warning title=${STEAM_FAILURES.notLive}::BuildID 20999002 is on Steamworks, but Steam did not set it live on the beta branch.`,
+    );
+    expect(r.out).toContain("::notice title=steam-build::BuildID 20999002 is on Steamworks");
+  });
+
+  test("a failure says Steam's reason instead of stopping at steamcmd's exit code", () => {
+    const r = runStep(denied, "");
+    expect(r.code).toBe(1);
+    expect(r.vdf("app_build_nolive.vdf")).toBeNull();
+    expect(r.out).toMatch(
+      /\n::error title=steam-upload::Steam did not take the build\. ERROR! Failed to start upload : Access Denied/,
+    );
+  });
+
+  test("still failing without going live: says why", () => {
+    const r = runStep(commitFailed, commitFailed);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("::error title=steam-upload::Steam did not take the build. ");
+    expect(r.out).toContain("Failed to commit build for AppID 2138140");
+  });
+
+  test("the panel tells the build is on Steamworks but not on the branch", () => {
+    const s = steamUploadState({
+      secrets: connected,
+      runs: [run({ id: 3 })],
+      annotations: [
+        {
+          title: STEAM_FAILURES.notLive,
+          message:
+            "BuildID 20999002 is on Steamworks, but Steam did not set it live on the beta branch.",
+          level: "warning",
+        },
+        {
+          title: "steam-build",
+          message: "BuildID 20999002 is on Steamworks, not live on a branch.",
+          level: "notice",
+        },
+      ],
+    });
+    expect(s).toMatchObject({
+      kind: "ready",
+      lastBuildId: "20999002",
+      lastError: null,
+      notLive: true,
+    });
   });
 });
