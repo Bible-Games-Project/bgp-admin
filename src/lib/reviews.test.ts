@@ -9,6 +9,7 @@ import {
   gameBaseName,
   gameGroups,
   languageName,
+  matchesReviewSearch,
   mergePlayReviews,
   parseAppFilter,
   playApiReviews,
@@ -18,6 +19,7 @@ import {
   steamReviews,
   steamVerdict,
   sumAppStoreRatings,
+  withSentPlayReplies,
 } from "./reviews";
 
 describe("countries and languages", () => {
@@ -229,6 +231,27 @@ describe("Google Play", () => {
     expect(awaitsReply({ ...written, reply: null })).toBe(true);
   });
 
+  test("shows a reply the console sent until the store's copy catches up", () => {
+    const [review] = playReportReviews(playCsv);
+    const unanswered = { ...review, reply: null };
+    const sent = [
+      { reviewId: review.id, text: "Thank you!", sentAt: "2026-12-18T14:20:00.123+00:00" },
+    ];
+    // The export doesn't have it yet: the sent reply shows, and nothing waits.
+    const [filled] = withSentPlayReplies([unanswered], sent);
+    expect(filled.reply).toEqual({ text: "Thank you!", date: "2026-12-18T14:20:00.123Z" });
+    expect(awaitsReply(filled)).toBe(false);
+    // An older reply on the store is replaced by the newer one sent from the console.
+    const old = { ...review, reply: { text: "Old", date: "2025-11-14T10:00:00.000Z" } };
+    expect(withSentPlayReplies([old], sent)[0].reply?.text).toBe("Thank you!");
+    // Once the store shows a reply written later (in Play Console, say), that one wins.
+    const later = { ...review, reply: { text: "Later", date: "2026-12-19T08:00:00.000Z" } };
+    expect(withSentPlayReplies([later], sent)[0].reply?.text).toBe("Later");
+    // Other reviews are left alone.
+    const other = { ...unanswered, id: "someone-else" };
+    expect(withSentPlayReplies([other], sent)[0].reply).toBeNull();
+  });
+
   test("reads the rating count off the store page", () => {
     const html = `<script type="application/ld+json" nonce="x">{"@type":"SoftwareApplication","aggregateRating":{"@type":"AggregateRating","ratingValue":"3.5","ratingCount":"171"}}</script>`;
     expect(playPageRatingCount(html)).toBe(171);
@@ -357,5 +380,41 @@ describe("games with several apps", () => {
     expect(parseAppFilter("b", known)).toEqual(["b"]);
     expect(parseAppFilter("d,a,zz", known)).toEqual(["a", "d"]);
     expect(parseAppFilter(undefined, known)).toEqual([]);
+  });
+});
+
+describe("search", () => {
+  const review = {
+    store: "google_play" as const,
+    id: "r1",
+    stars: 5,
+    recommended: null,
+    title: "",
+    text: "I hope that one day it will be translated into Japanese. Good luck!",
+    author: null,
+    country: null,
+    language: "English",
+    date: "2025-11-13T14:10:00.000Z",
+    edited: false,
+    version: "1.1.2",
+    device: null,
+    hoursPlayed: null,
+    reply: { text: "I’m planning more translations, including Japanese.", date: null },
+    url: null,
+    canReply: true,
+  };
+
+  test("finds a review by any of its words, its reply or its version", () => {
+    expect(matchesReviewSearch(review, "")).toBe(true);
+    expect(matchesReviewSearch(review, "japanese")).toBe(true);
+    expect(matchesReviewSearch(review, "JAPANESE luck")).toBe(true);
+    expect(matchesReviewSearch(review, "planning translations")).toBe(true);
+    expect(matchesReviewSearch(review, "1.1.2")).toBe(true);
+    expect(matchesReviewSearch(review, "japanese spanish")).toBe(false);
+  });
+
+  test("ignores accents", () => {
+    expect(matchesReviewSearch({ ...review, text: "Me encantó el juego" }, "encanto")).toBe(true);
+    expect(matchesReviewSearch({ ...review, text: "Me encanto el juego" }, "encantó")).toBe(true);
   });
 });

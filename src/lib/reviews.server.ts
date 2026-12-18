@@ -5,6 +5,7 @@
 // read here stays under that: long lists are capped, and the App Store ratings lookup
 // is split into several calls by the page.
 
+import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { AscError, createAscApi, findAscApp } from "./asc.server";
 import { playStoreUrl, steamStoreUrl } from "./app-kind";
 import { PlayError, createPlayApi, type PlayApi } from "./google-play.server";
@@ -13,6 +14,7 @@ import { STEAM_LANGUAGES, fetchSteamReviewPage } from "./steam.server";
 import {
   type CountryRating,
   type ReviewReply,
+  type SentPlayReply,
   type StoreReview,
   type StoreReviews,
   appStoreReviews,
@@ -22,6 +24,7 @@ import {
   playReportReviews,
   steamReviews,
   steamVerdict,
+  withSentPlayReplies,
 } from "./reviews";
 
 const messageOf = (err: unknown) => (err as Error)?.message ?? "unknown error";
@@ -177,10 +180,11 @@ export async function readGooglePlayReviews(packageName: string): Promise<StoreR
   if (!api) return { ...base, problem: PLAY_NOT_CONNECTED };
   const email = api.serviceAccountEmail;
 
-  const [recent, exported, storeRatings] = await Promise.all([
+  const [recent, exported, storeRatings, sent] = await Promise.all([
     readRecentPlayReviews(api),
     readExportedPlayReviews(packageName, email),
     readPlayRatingCount(packageName),
+    readSentPlayReplies(packageName),
   ]);
   if (recent.notFound) return { ...base, found: false, storeUrl: null };
   if (recent.noAccess) {
@@ -192,7 +196,7 @@ export async function readGooglePlayReviews(packageName: string): Promise<StoreR
   }
   return {
     ...base,
-    reviews: mergePlayReviews([...exported.copies, ...recent.copies]),
+    reviews: withSentPlayReplies(mergePlayReviews([...exported.copies, ...recent.copies]), sent),
     storeRatings,
     problem: recent.problem ?? exported.problem,
   };
@@ -261,6 +265,48 @@ async function readExportedPlayReviews(
   }
 }
 
+// Google's exports show a new reply within a few days; a month is plenty of margin.
+const SENT_REPLY_DAYS = 30;
+
+/** The replies the console sent to this game's reviews lately. Never stops the page. */
+async function readSentPlayReplies(packageName: string): Promise<SentPlayReply[]> {
+  try {
+    const since = new Date(Date.now() - SENT_REPLY_DAYS * 86_400_000).toISOString();
+    const { data, error } = await (supabaseAdmin as any)
+      .from("play_review_replies")
+      .select("review_id, reply_text, sent_at")
+      .eq("package_name", packageName)
+      .gte("sent_at", since);
+    if (error) throw new Error(error.message);
+    return (data ?? []).map((r: any) => ({
+      reviewId: r.review_id,
+      text: r.reply_text,
+      sentAt: r.sent_at,
+    }));
+  } catch (err) {
+    console.error(`[reviews] Could not read the sent Google Play replies: ${messageOf(err)}`);
+    return [];
+  }
+}
+
+/** Keeps a reply the console sent. The reply is already on Google Play, so never throws. */
+async function keepSentPlayReply(packageName: string, reviewId: string, reply: ReviewReply) {
+  try {
+    const { error } = await (supabaseAdmin as any).from("play_review_replies").upsert(
+      {
+        review_id: reviewId,
+        package_name: packageName,
+        reply_text: reply.text,
+        sent_at: reply.date ?? new Date().toISOString(),
+      },
+      { onConflict: "review_id" },
+    );
+    if (error) throw new Error(error.message);
+  } catch (err) {
+    console.error(`[reviews] Could not keep the Google Play reply: ${messageOf(err)}`);
+  }
+}
+
 async function readPlayRatingCount(packageName: string): Promise<number | null> {
   try {
     const res = await fetch(`${playStoreUrl(packageName)}&hl=en`, {
@@ -285,10 +331,12 @@ export async function replyOnGooglePlay(
       replyText: text,
     });
     const seconds = Number(res.result?.lastEdited?.seconds ?? 0);
-    return {
+    const reply = {
       text: res.result?.replyText ?? text,
       date: new Date(seconds ? seconds * 1000 : Date.now()).toISOString(),
     };
+    await keepSentPlayReply(packageName, reviewId, reply);
+    return reply;
   } catch (err) {
     if (err instanceof PlayError && (err.status === 401 || err.status === 403)) {
       throw new Error(

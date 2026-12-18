@@ -6,6 +6,7 @@ import {
   ExternalLink,
   Languages,
   Loader2,
+  Search,
   SendHorizontal,
   Sparkles,
   Star,
@@ -24,6 +25,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -62,6 +64,7 @@ import {
   awaitsReply,
   canReplyFromConsole,
   gameGroups,
+  matchesReviewSearch,
   sentimentOf,
   sumAppStoreRatings,
 } from "@/lib/reviews";
@@ -231,6 +234,7 @@ export function ReviewsView({
   const [storeFilter, setStoreFilter] = useState<ReviewStore | "all">("all");
   const [sentiment, setSentiment] = useState<Sentiment | "all">(initialSentiment);
   const [waitingOnly, setWaitingOnly] = useState(initialWaitingOnly);
+  const [search, setSearch] = useState("");
   const [shown, setShown] = useState(PAGE_SIZE);
   const filter =
     <T,>(set: (v: T) => void) =>
@@ -251,7 +255,8 @@ export function ReviewsView({
       (!appFilter.length || appFilter.includes(app.id)) &&
       (storeFilter === "all" || review.store === storeFilter) &&
       (sentiment === "all" || sentimentOf(review) === sentiment) &&
-      (!waitingOnly || awaitsReply(review)),
+      (!waitingOnly || awaitsReply(review)) &&
+      matchesReviewSearch(review, search),
   );
   const loading = sources.some((s) => s.loading);
   const fetching = sources.some((s) => s.fetching) || ratings.fetching;
@@ -393,6 +398,17 @@ export function ReviewsView({
               ))}
             </SelectContent>
           </Select>
+          <div className="relative w-full sm:w-56">
+            <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              type="search"
+              aria-label="Search the reviews"
+              className="h-9 pl-8"
+              value={search}
+              onChange={(e) => filter(setSearch)(e.target.value)}
+              placeholder="Search reviews and replies"
+            />
+          </div>
           <div className="flex items-center gap-2 h-9">
             <Switch
               id="reviews-waiting"
@@ -455,9 +471,9 @@ export function ReviewsView({
             </div>
             <p className="text-[11px] text-muted-foreground">
               {ASSISTANT_NAME} reads the {plural(replyableShown.length, "review", "reviews")} shown
-              below that can get a reply (pick a game above to narrow them) and answers with a reply
-              for each, new or replacing the one sent. Nothing reaches the stores until you press
-              the button under a reply in his chat.
+              below that can get a reply (pick a game or search above to narrow them, say to find an
+              old one) and answers with a reply for each, new or replacing the one sent. Nothing
+              reaches the stores until you press the button under a reply in his chat.
             </p>
           </form>
         )}

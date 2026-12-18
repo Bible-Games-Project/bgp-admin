@@ -70,7 +70,7 @@ export function reviewInstructionPrompt(
   const tail = !shown.length
     ? "\n\n(The page shows no review that can get a reply from the console.)"
     : left
-      ? `\n\n(${left} older ones didn't fit here; your reviews tool has them.)`
+      ? `\n\n(${left} older ones didn't fit here, and your reviews tool only has the last weeks. If my words are about one you can't see, tell me to type a word of it in the page's search box and ask again.)`
       : "";
   return { prompt: [head, ...blocks].join("\n\n") + tail, count: blocks.length, left };
 }

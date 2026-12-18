@@ -505,6 +505,49 @@ export function mergePlayReviews(copies: (StoreReview & { changed: number })[]):
     .sort((a, b) => b.date.localeCompare(a.date));
 }
 
+/** A reply the console sent to a Google Play review, kept on our side (play_review_replies). */
+export type SentPlayReply = { reviewId: string; text: string; sentAt: string };
+
+/**
+ * Google Play's API lists only the last week, and a new reply shows in the monthly exports
+ * only once Google writes the file again, a day or more later. Until then a review older
+ * than a week the console has just answered would look unanswered, or keep its old reply.
+ * The replies the console sent fill that gap, unless the store already has a newer one.
+ */
+export function withSentPlayReplies(reviews: StoreReview[], sent: SentPlayReply[]): StoreReview[] {
+  if (!sent.length) return reviews;
+  const byId = new Map(sent.map((s) => [s.reviewId, s]));
+  return reviews.map((review) => {
+    const s = byId.get(review.id);
+    if (!s) return review;
+    const storeDate = review.reply?.date ? Date.parse(review.reply.date) : NaN;
+    if (storeDate >= Date.parse(s.sentAt)) return review;
+    return {
+      ...review,
+      reply: { ...review.reply, text: s.text, date: new Date(s.sentAt).toISOString() },
+    };
+  });
+}
+
+/** Search words match a review's text, its reply, its author or its version, accents aside. */
+export function matchesReviewSearch(review: StoreReview, search: string): boolean {
+  const words = foldText(search).split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const haystack = foldText(
+    [review.title, review.text, review.reply?.text, review.author, review.version, review.language]
+      .filter(Boolean)
+      .join(" "),
+  );
+  return words.every((w) => haystack.includes(w));
+}
+
+function foldText(text: string): string {
+  return text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+
 /**
  * Every rating the public Google Play page counts, from its structured data. The average
  * next to it is left out: Google shows each country its own, so it isn't the game's.
