@@ -6,8 +6,9 @@
 // videos (voice, music, text) and saves them in the repo; a game with no repo gets it in its
 // Videos conversation, which only writes the plan. Either way Claude answers with a ```reels
 // block that the console keeps as the reels (video_reels), with a link to each video when
-// there is one. The team reviews them on the page. Nothing is posted anywhere yet: that waits
-// for the scheduling tool the team picks.
+// there is one. The team reviews them on the page. A web game can also have them scheduled
+// (auto_schedule): the Build chat then schedules each one for its day with the repo's own
+// publishing tool, without asking. Otherwise nothing is posted or scheduled anywhere.
 //
 // Pure rules here; the server side is video-reels.server.ts and video-brief.server.ts.
 
@@ -42,7 +43,10 @@ export const REELS_BRIEF_PURPOSE = "reels";
 
 /** A game's reel schedule, from video_settings, with the defaults for what isn't set. */
 export function reelSchedule(
-  settings: { days_ahead?: unknown; check_weekday?: unknown } | null | undefined,
+  settings:
+    | { days_ahead?: unknown; check_weekday?: unknown; auto_schedule?: unknown }
+    | null
+    | undefined,
 ) {
   const days = Number(settings?.days_ahead);
   const weekday = Number(settings?.check_weekday);
@@ -53,6 +57,8 @@ export function reelSchedule(
         : DEFAULT_DAYS_AHEAD,
     checkWeekday:
       Number.isInteger(weekday) && weekday >= 0 && weekday <= 6 ? weekday : DEFAULT_CHECK_WEEKDAY,
+    /** Whether the Build chat schedules the reels it makes (web games only). */
+    autoSchedule: settings?.auto_schedule === true,
   };
 }
 
@@ -145,17 +151,30 @@ export function weeklyBriefPrompt(days: string[], format: string) {
 const VIDEO_FIELD_DOC =
   '- "video": where the finished video is: its address on the game\'s preview (for example https://bgp-<repo>.pages.dev/shorts/<id>.mp4), or its path under public/ (shorts/<id>.mp4). Leave it empty if that reel has no video yet.';
 
+/** The brief's rule when the team reviews the videos before anything goes out. */
+const DONT_SCHEDULE_LINE =
+  "- Don't post or schedule anything on any network or service (no Upload-Post, Metricool, Postiz, YouTube…), even if this repo has a script for it. We review the videos on the Videos page first.";
+
+/** The brief's rules when the team wants the reels scheduled on their own (auto_schedule). */
+const SCHEDULE_LINES = [
+  "- Schedule each finished reel for its day yourself, without asking us: the way this repo already schedules its posts (AGENTS.md and tools/ say how, for example tools/shorts/publish.mjs on Upload-Post), at the time of day its last scheduled posts go out, and record it in the repo's log as usual. We turned this on in the console, so it's what we want: it replaces any earlier rule of this brief that said not to schedule.",
+  "- Schedule them, never post them right away, and never on a day that already has a reel. Don't move or cancel anything already scheduled.",
+  "- If this repo has no way to schedule posts yet, don't set one up or sign up anywhere: make the videos and tell us in your short line that they aren't scheduled.",
+];
+
 /**
  * The weekly brief for a web game's Build chat: make the reels for `days` with the repo's own
- * tools, keep them in the repo, post nothing, and hand them over in a reels block.
- * `alreadyScheduled` are the days ahead that already have a reel, for Claude to leave alone,
- * and Claude checks for more.
+ * tools, keep them in the repo, and hand them over in a reels block. With `schedule` Claude
+ * also schedules each one for its day, the way the repo already schedules its posts, without
+ * asking; without it nothing is posted or scheduled. `alreadyScheduled` are the days ahead
+ * that already have a reel, for Claude to leave alone, and Claude checks for more.
  */
 export function buildBriefPrompt(
   days: string[],
   format: string,
   previewUrl: string | null,
   alreadyScheduled: string[] = [],
+  schedule = false,
 ) {
   return [
     `Weekly reels brief (sent by the console's Videos page): make this game's reels, one for each of these days: ${days.map(dayLabel).join(", ")}.`,
@@ -172,7 +191,7 @@ export function buildBriefPrompt(
     "How:",
     "- Make finished videos, not only scripts: record the game, add the text on screen, the voice-over and the music. If this repo already has a way to make shorts (look in AGENTS.md and tools/), use it. If it hasn't, set one up in tools/shorts/ and explain it in AGENTS.md, so the next brief can reuse it.",
     "- Save each video under public/shorts/ so the preview serves it, and commit and push as usual.",
-    "- Don't post or schedule anything on any network or service (no Upload-Post, Metricool, Postiz, YouTube…), even if this repo has a script for it. We review the videos on the Videos page first.",
+    ...(schedule ? SCHEDULE_LINES : [DONT_SCHEDULE_LINE]),
     "- Make them different from the reels you made before.",
     "- If they're too many to finish in this message, finish the earliest days first and hand over those: the console asks for the rest later.",
     previewUrl ? `- The game's preview is ${previewUrl}.` : "",

@@ -216,7 +216,7 @@ export const getVideoReels = createServerFn({ method: "GET" })
       await Promise.all([
         admin()
           .from("video_settings")
-          .select("weekly_reels, format, days_ahead, check_weekday, updated_at")
+          .select("weekly_reels, format, days_ahead, check_weekday, auto_schedule, updated_at")
           .eq("app_id", data.appId)
           .maybeSingle(),
         admin()
@@ -262,7 +262,8 @@ export type VideoReel = {
 
 /**
  * Turns a game's weekly reels on or off, and sets the format Claude follows, how many days
- * ahead the reels are kept ready and the night the console checks.
+ * ahead the reels are kept ready, the night the console checks and whether the Build chat
+ * schedules them too.
  */
 export const saveVideoSettings = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -283,6 +284,7 @@ export const saveVideoSettings = createServerFn({ method: "POST" })
           .min(MIN_DAYS_AHEAD, `At least ${MIN_DAYS_AHEAD} days ahead.`)
           .max(MAX_DAYS_AHEAD, `At most ${MAX_DAYS_AHEAD} days ahead.`),
         checkWeekday: z.number().int().min(0).max(6),
+        autoSchedule: z.boolean().default(false),
       })
       .parse(input),
   )
@@ -295,6 +297,7 @@ export const saveVideoSettings = createServerFn({ method: "POST" })
         format: data.format,
         days_ahead: data.daysAhead,
         check_weekday: data.checkWeekday,
+        auto_schedule: data.autoSchedule,
         updated_by: context.userId,
         updated_at: nowIso(),
       },

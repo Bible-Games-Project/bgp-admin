@@ -68,6 +68,7 @@ export function WeeklyReels({ appId, appName }: { appId: string; appName: string
   const [format, setFormat] = useState("");
   const [daysAhead, setDaysAhead] = useState(String(DEFAULT_DAYS_AHEAD));
   const [checkWeekday, setCheckWeekday] = useState(DEFAULT_CHECK_WEEKDAY);
+  const [autoSchedule, setAutoSchedule] = useState(false);
   const loaded = q.data?.settings;
   useEffect(() => {
     if (!loaded) return;
@@ -75,7 +76,14 @@ export function WeeklyReels({ appId, appName }: { appId: string; appName: string
     setFormat(loaded.format);
     setDaysAhead(String(loaded.daysAhead));
     setCheckWeekday(loaded.checkWeekday);
-  }, [loaded?.weeklyReels, loaded?.format, loaded?.daysAhead, loaded?.checkWeekday]);
+    setAutoSchedule(loaded.autoSchedule);
+  }, [
+    loaded?.weeklyReels,
+    loaded?.format,
+    loaded?.daysAhead,
+    loaded?.checkWeekday,
+    loaded?.autoSchedule,
+  ]);
   const days = Number(daysAhead);
   const daysValid = Number.isInteger(days) && days >= MIN_DAYS_AHEAD && days <= MAX_DAYS_AHEAD;
   const changed =
@@ -83,18 +91,21 @@ export function WeeklyReels({ appId, appName }: { appId: string; appName: string
     (loaded.weeklyReels !== weeklyReels ||
       loaded.format !== format.trim() ||
       loaded.daysAhead !== days ||
-      loaded.checkWeekday !== checkWeekday);
+      loaded.checkWeekday !== checkWeekday ||
+      loaded.autoSchedule !== autoSchedule);
   const when = briefLabel(checkWeekday);
   // What the description says: the saved settings, not the ones still being edited.
   const savedWhen = briefLabel(loaded?.checkWeekday ?? DEFAULT_CHECK_WEEKDAY);
 
   const save = useMutation({
     mutationFn: () =>
-      saveFn({ data: { appId, weeklyReels, format, daysAhead: days, checkWeekday } }),
+      saveFn({
+        data: { appId, weeklyReels, format, daysAhead: days, checkWeekday, autoSchedule },
+      }),
     onSuccess: () => {
       toast.success(
         weeklyReels
-          ? `Saved. ${when.replace(/^./, (c) => c.toUpperCase())}, Claude will ${inBuild ? "make" : "plan"} the reels ${appName} needs for the next ${days} days.`
+          ? `Saved. ${when.replace(/^./, (c) => c.toUpperCase())}, Claude will ${inBuild ? "make" : "plan"} the reels ${appName} needs for the next ${days} days${inBuild && autoSchedule ? " and schedule them" : ""}.`
           : "Saved.",
       );
       qc.invalidateQueries({ queryKey: key });
@@ -106,7 +117,7 @@ export function WeeklyReels({ appId, appName }: { appId: string; appName: string
     onSuccess: () => {
       toast.success(
         inBuild
-          ? `Sent to ${appName}'s Build chat, above. Claude is making the videos for the next ${loaded?.daysAhead ?? days} days; they'll show here when it ends.`
+          ? `Sent to ${appName}'s Build chat, above. Claude is making the videos for the next ${loaded?.daysAhead ?? days} days${loaded?.autoSchedule ? " and scheduling them" : ""}; they'll show here when it ends.`
           : `Sent. Claude is planning the reels for the next ${loaded?.daysAhead ?? days} days in the conversation above.`,
         { duration: 8_000 },
       );
@@ -138,9 +149,11 @@ export function WeeklyReels({ appId, appName }: { appId: string; appName: string
                 far ahead its reels go and makes the ones missing to keep them ready for the next{" "}
                 {loaded?.daysAhead ?? DEFAULT_DAYS_AHEAD} days, one a day after the last one
                 scheduled, in your format: it records the game and adds the text, the voice and the
-                music, with the game's own tools. The videos show here for you to review. Nothing is
-                posted anywhere yet. The reels you scheduled yourself are left alone: you set the
-                pace.
+                music, with the game's own tools.{" "}
+                {loaded?.autoSchedule
+                  ? "Then it schedules each one for its day, the way the game already schedules its posts, without asking you. The videos also show here. To drop or change one that's scheduled, tell the Build chat."
+                  : "The videos show here for you to review. Nothing is posted or scheduled anywhere."}{" "}
+                The reels you scheduled yourself are left alone: you set the pace.
               </>
             ) : (
               <>
@@ -164,6 +177,12 @@ export function WeeklyReels({ appId, appName }: { appId: string; appName: string
             <Switch checked={weeklyReels} onCheckedChange={setWeeklyReels} />
             {inBuild ? "Make" : "Plan"} {appName}'s reels on their own
           </label>
+          {inBuild && (
+            <label className="flex items-center gap-3 text-sm">
+              <Switch checked={autoSchedule} onCheckedChange={setAutoSchedule} />
+              Schedule them too, one for each day, without asking me
+            </label>
+          )}
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <span>Keep reels ready for the next</span>
             <Input

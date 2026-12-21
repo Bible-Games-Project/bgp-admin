@@ -87,14 +87,16 @@ describe("weekly reels", () => {
   });
 
   test("the settings fall back to Sunday and 7 days", () => {
-    expect(reelSchedule(null)).toEqual({ daysAhead: 7, checkWeekday: 0 });
+    expect(reelSchedule(null)).toEqual({ daysAhead: 7, checkWeekday: 0, autoSchedule: false });
     expect(reelSchedule({ days_ahead: 15, check_weekday: 3 })).toEqual({
       daysAhead: 15,
       checkWeekday: 3,
+      autoSchedule: false,
     });
     expect(reelSchedule({ days_ahead: 90, check_weekday: 9 })).toEqual({
       daysAhead: 7,
       checkWeekday: 0,
+      autoSchedule: false,
     });
     expect(briefLabel(0)).toBe("every Sunday night");
     expect(briefLabel(3)).toBe("every Wednesday night");
@@ -176,6 +178,25 @@ describe("weekly reels in the Build chat", () => {
     expect(prompt).toContain("finish the earliest days first");
     expect(prompt).not.toContain("\n\n\n");
     expect(buildBriefPrompt(WEEK, "", null)).toContain("already follows for its shorts");
+  });
+
+  test("with scheduling on, the brief has Claude schedule each reel without asking", () => {
+    const prompt = buildBriefPrompt(WEEK, "", null, [], true);
+    expect(prompt).not.toContain("Don't post or schedule anything");
+    expect(prompt).toContain("Schedule each finished reel for its day yourself, without asking us");
+    expect(prompt).toContain("never post them right away");
+    expect(prompt).toContain("Don't move or cancel anything already scheduled");
+    expect(prompt).toContain("don't set one up or sign up anywhere");
+    expect(prompt).not.toContain("\n\n\n");
+    expect(buildBriefPrompt(WEEK, "", null, [], false)).toContain(
+      "Don't post or schedule anything",
+    );
+  });
+
+  test("scheduling is off unless the team turned it on", () => {
+    expect(reelSchedule(null).autoSchedule).toBe(false);
+    expect(reelSchedule({ auto_schedule: "true" }).autoSchedule).toBe(false);
+    expect(reelSchedule({ auto_schedule: true }).autoSchedule).toBe(true);
   });
 
   test("only the brief's own Build messages keep reels", () => {

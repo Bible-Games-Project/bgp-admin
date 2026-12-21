@@ -7,7 +7,7 @@
 //
 // The team also schedules reels themselves. So the brief counts the reels the console already
 // keeps and, for a web game, what its repo says is scheduled, and only asks for the days after
-// the last of them.
+// the last of them. A web game with auto_schedule on also has its Build chat schedule them.
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { AGENT_SETTING_KEYS, accountFrom, agentSettingsFrom } from "@/lib/agent";
 import { isSelfRepo } from "@/lib/self-repo";
@@ -165,7 +165,7 @@ export async function sendWeeklyBrief(
       .maybeSingle(),
     db()
       .from("video_settings")
-      .select("weekly_reels, format, days_ahead, check_weekday")
+      .select("weekly_reels, format, days_ahead, check_weekday, auto_schedule")
       .eq("app_id", appId)
       .maybeSingle(),
     db()
@@ -179,7 +179,7 @@ export async function sendWeeklyBrief(
   const name = app?.name ?? "this game";
   const result = (outcome: string) => ({ appId, app: name, outcome });
   if (!app) return result("not in the console any more");
-  const { daysAhead } = reelSchedule(settings);
+  const { daysAhead, autoSchedule } = reelSchedule(settings);
   if (!force && !settings?.weekly_reels) return result("weekly reels are off");
   if (!force && !isBriefNight(settings, now)) return result("not this game's night");
 
@@ -219,8 +219,9 @@ export async function sendWeeklyBrief(
           format,
           previewUrl,
           scheduledAhead(now, daysAhead, scheduled),
+          autoSchedule,
         ),
-        context: { purpose: REELS_BRIEF_PURPOSE, days },
+        context: { purpose: REELS_BRIEF_PURPOSE, days, schedule: autoSchedule },
         created_by: userId,
         created_by_email: email,
       });
