@@ -5,7 +5,14 @@
 import type { ExpensePayment } from "./expenses";
 import { type UpcomingItem, daysUntil } from "./home";
 import { type IncomeRow, SOURCE_LABELS, addMonths, monthKey } from "./income";
-import type { AppStoreEvent, BackupEvent, CrashEvent, ReviewDigest, ReviewEvent } from "./monitor";
+import type {
+  AppStoreEvent,
+  BackupEvent,
+  BuildServerEvent,
+  CrashEvent,
+  ReviewDigest,
+  ReviewEvent,
+} from "./monitor";
 import { isLowRating } from "./monitor";
 import { REVIEW_STORE_LABELS } from "./reviews";
 
@@ -89,6 +96,48 @@ export function crashMessage(e: CrashEvent, ctx: AlertContext): string {
 
 export function backupMessage(e: BackupEvent): string {
   return `⚠️ Last night's database backup failed, so there is no fresh copy of the console's data. ${link(e.run.url, "Open the run")}`;
+}
+
+/** "about 40 minutes", "about 20 hours", "about 3 days". */
+function roughly(ms: number): string {
+  const minutes = Math.max(1, Math.round(ms / 60_000));
+  const [n, unit] =
+    minutes < 90
+      ? [minutes, "minute"]
+      : minutes < 48 * 60
+        ? [Math.round(minutes / 60), "hour"]
+        : [Math.round(minutes / 1440), "day"];
+  return `about ${n} ${unit}${n === 1 ? "" : "s"}`;
+}
+
+/** "Sat 26 Dec, 17:36" in Madrid, where the people reading the chat are. */
+const madridTime = (iso: string) => {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Europe/Madrid",
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    })
+      .formatToParts(new Date(iso))
+      .map((p) => [p.type, p.value]),
+  );
+  return `${parts.weekday} ${parts.day} ${parts.month}, ${parts.hour}:${parts.minute}`;
+};
+
+export function buildServerMessage(e: BuildServerEvent, now: Date): string {
+  const lasted = roughly(now.getTime() - Date.parse(e.since));
+  if (e.kind === "back") {
+    return `✅ The build server is back, after ${lasted}. Messages that were waiting start by themselves, in order.`;
+  }
+  return [
+    `🔌 ${b("The build server isn't answering")} since ${madridTime(e.since)} (${lasted}).`,
+    "The Build chat, Videos and Ruben are stopped until it's back. Messages wait and nothing is lost: no need to send them again.",
+    "For the developer: check that the computer it runs on is on, unlocked and online.",
+  ].join("\n");
 }
 
 export function upcomingMessage(item: UpcomingItem, ctx: AlertContext, now: Date): string {

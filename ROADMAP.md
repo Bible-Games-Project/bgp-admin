@@ -38,6 +38,7 @@ wait for the next run.
 | Check | Every | Source | Requests |
 | --- | --- | --- | --- |
 | `app_store` | 15 min | ASC `/v1/apps?include=appStoreVersions` + open `reviewSubmissions` | 2 |
+| `build_server` | 15 min | `agent_runner.last_seen_at`, no outside call | 1 |
 | `reviews` | 1 h | ASC `customerReviews`, Play `reviews.list`, Steam `appreviews` | 1 per game per store |
 | `deploys` | 30 min | GitHub: last `deploy.yml` run of each web game | 1 per web game |
 | `play_vitals` | 6 h | Play Developer Reporting `errorCountMetricSet`, `errorIssues:search` | 1–2 per Android game |
@@ -83,10 +84,13 @@ Sent by the monitor job with the bot the deploy workflows already use.
 - A game starts crashing on Android.
 - Expirations at 60, 30, 7 and 1 days.
 - The nightly backup failed.
+- The build server (Build chat, Videos, Ruben) has been silent for 20 minutes, and when
+  it is back. The Worker sends it, so it arrives with the server's computer switched off.
 - Weekly summary on Mondays at 09:00 Madrid time: month so far, last month, year's
   profit, the week's reviews.
 
-The first run of each check only records what exists, so nothing old is announced.
+The first run of each check only records what exists, so nothing old is announced (except
+a build server that is silent right then).
 Deploy results are not repeated: `notify-telegram.yml` already sends them.
 
 **Moving the chat to a group** (once Joan has Telegram): a Settings → Notifications page

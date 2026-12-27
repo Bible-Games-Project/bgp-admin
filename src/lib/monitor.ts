@@ -12,6 +12,7 @@ export const MONITOR_EVERY_MINUTES = 15;
 
 export type CheckKey =
   | "app_store"
+  | "build_server"
   | "reviews_app_store"
   | "reviews_google_play"
   | "reviews_steam"
@@ -24,6 +25,7 @@ export type CheckKey =
 /** `label` reads mid-sentence: "The console couldn't check {label}". */
 export const CHECKS: Record<CheckKey, { everyMinutes: number; label: string }> = {
   app_store: { everyMinutes: 15, label: "App Store review states" },
+  build_server: { everyMinutes: 15, label: "the build server" },
   reviews_app_store: { everyMinutes: 60, label: "App Store reviews" },
   reviews_google_play: { everyMinutes: 60, label: "Google Play reviews" },
   reviews_steam: { everyMinutes: 60, label: "Steam reviews" },
@@ -539,6 +541,52 @@ export function backupEvents(prev: ConsoleState | null, next: ConsoleState): Bac
   const run = next.backup;
   if (!prev || !run || run.id === prev.backup?.id) return [];
   return run.status === "completed" && FAILED.includes(run.conclusion ?? "") ? [{ run }] : [];
+}
+
+/* ------------------------------------------------------------------------------------ */
+/* The build server                                                                      */
+/* ------------------------------------------------------------------------------------ */
+
+/**
+ * How long the build server has to be silent before Telegram hears about it. Longer than
+ * RUNNER_OFFLINE_AFTER_SECONDS (when the console calls it offline), so a restart or an
+ * update passes without a message.
+ */
+export const BUILD_SERVER_SILENT_MINUTES = 20;
+
+export type BuildServerState = {
+  /** When it last reported to the console; null when no server was ever connected. */
+  lastSeenAt: string | null;
+  /** While it is silent and announced: when it was last heard from. Null when it's fine. */
+  silentSince: string | null;
+};
+
+export type BuildServerEvent = { kind: "silent" | "back"; since: string };
+
+/**
+ * Compares when the server last reported with what the last run knew: one event when it
+ * has gone silent and one when it's back. A server already silent on the first run is
+ * announced too: the message is about now, not about something that changed.
+ */
+export function buildServerUpdate(
+  prev: BuildServerState | null,
+  lastSeenAt: string | null,
+  now: Date,
+): { state: BuildServerState; events: BuildServerEvent[] } {
+  const silentSince = prev?.silentSince ?? null;
+  const silent =
+    lastSeenAt != null &&
+    now.getTime() - Date.parse(lastSeenAt) >= BUILD_SERVER_SILENT_MINUTES * 60_000;
+  if (silent) {
+    return {
+      state: { lastSeenAt, silentSince: silentSince ?? lastSeenAt },
+      events: silentSince ? [] : [{ kind: "silent", since: lastSeenAt }],
+    };
+  }
+  return {
+    state: { lastSeenAt, silentSince: null },
+    events: silentSince && lastSeenAt ? [{ kind: "back", since: silentSince }] : [],
+  };
 }
 
 /* ------------------------------------------------------------------------------------ */

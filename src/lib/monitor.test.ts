@@ -7,6 +7,7 @@ import {
   appStoreEvents,
   appStoreStateFrom,
   backupEvents,
+  buildServerUpdate,
   crashEvents,
   dueChecks,
   failedRecently,
@@ -479,5 +480,42 @@ describe("Google Play's target API", () => {
     expect(nextPlayTarget(36)).toEqual({ api: 37, deadline: "2027-08-31" });
     expect(nextPlayTarget(35)).toEqual({ api: 36, deadline: "2026-08-31" });
     expect(nextPlayTarget(40)).toBeNull();
+  });
+});
+
+describe("the build server", () => {
+  const seen = "2026-12-26T16:36:00Z";
+  const at = (iso: string) => new Date(iso);
+
+  test("a short silence, such as a restart, says nothing", () => {
+    expect(buildServerUpdate(null, seen, at("2026-12-26T16:55:00Z"))).toEqual({
+      state: { lastSeenAt: seen, silentSince: null },
+      events: [],
+    });
+  });
+
+  test("announces a silence once, and once that it's back", () => {
+    const fine = { lastSeenAt: "2026-12-26T16:30:00Z", silentSince: null };
+    const down = buildServerUpdate(fine, seen, at("2026-12-26T17:02:00Z"));
+    expect(down.events).toEqual([{ kind: "silent", since: seen }]);
+
+    const still = buildServerUpdate(down.state, seen, at("2026-12-26T17:17:00Z"));
+    expect(still.events).toEqual([]);
+    expect(still.state).toEqual(down.state);
+
+    const back = buildServerUpdate(still.state, "2026-12-27T13:01:55Z", at("2026-12-27T13:02:00Z"));
+    expect(back.events).toEqual([{ kind: "back", since: seen }]);
+    expect(back.state.silentSince).toBeNull();
+    expect(
+      buildServerUpdate(back.state, "2026-12-27T13:16:55Z", at("2026-12-27T13:17:00Z")).events,
+    ).toEqual([]);
+  });
+
+  test("announces one that is already silent on the first run", () => {
+    expect(buildServerUpdate(null, seen, at("2026-12-26T17:02:00Z")).events).toHaveLength(1);
+  });
+
+  test("no server was ever connected: nothing to announce", () => {
+    expect(buildServerUpdate(null, null, at("2026-12-26T17:02:00Z")).events).toEqual([]);
   });
 });

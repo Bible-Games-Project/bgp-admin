@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   appStoreMessage,
+  buildServerMessage,
   escapeHtml,
   packMessages,
   reminderThreshold,
@@ -166,5 +167,25 @@ describe("packMessages", () => {
     expect(packMessages(["aaaa", "bbbb", "cccc"], 10)).toEqual(["aaaa\n\nbbbb", "cccc"]);
     expect(packMessages(["x".repeat(12)], 10)).toEqual([`${"x".repeat(9)}…`]);
     expect(packMessages([])).toEqual([]);
+  });
+});
+
+describe("the build server's messages", () => {
+  const since = "2026-12-26T16:36:00Z";
+
+  test("silent: since when, in Madrid time, and what it stops", () => {
+    const text = buildServerMessage({ kind: "silent", since }, new Date("2026-12-26T17:02:00Z"));
+    expect(text).toStartWith(
+      "🔌 <b>The build server isn't answering</b> since Sat 26 Dec, 17:36 (about 26 minutes).\n",
+    );
+    expect(text).toContain("no need to send them again");
+  });
+
+  test("back: how long it was away", () => {
+    const back = (now: string) => buildServerMessage({ kind: "back", since }, new Date(now));
+    expect(back("2026-12-27T13:02:00Z")).toBe(
+      "✅ The build server is back, after about 20 hours. Messages that were waiting start by themselves, in order.",
+    );
+    expect(back("2026-12-29T17:00:00Z")).toContain("about 3 days");
   });
 });

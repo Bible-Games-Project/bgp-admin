@@ -128,7 +128,8 @@ type Alert =
   | { type: "app_store"; event: M.AppStoreEvent }
   | { type: "review"; event: M.ReviewEvent }
   | { type: "crash"; event: M.CrashEvent }
-  | { type: "backup"; event: M.BackupEvent };
+  | { type: "backup"; event: M.BackupEvent }
+  | { type: "build_server"; event: M.BuildServerEvent };
 
 type Result = { state: unknown; problem: string | null; alerts?: Alert[] };
 
@@ -213,6 +214,28 @@ const CHECK_RUNNERS: Record<M.CheckKey, Check> = {
         state,
         problem: null,
         alerts: events.map((event) => ({ type: "app_store", event })),
+      };
+    },
+  },
+
+  build_server: {
+    cost: () => 1,
+    run: async (ctx, prev) => {
+      const { data, error } = await supabaseAdmin
+        .from("agent_runner")
+        .select("last_seen_at")
+        .eq("id", "main")
+        .maybeSingle();
+      if (error) throw new Error(`Could not read the build server's state: ${error.message}`);
+      const { state, events } = M.buildServerUpdate(
+        prev as M.BuildServerState | null,
+        data?.last_seen_at ?? null,
+        ctx.now,
+      );
+      return {
+        state,
+        problem: null,
+        alerts: events.map((event) => ({ type: "build_server", event })),
       };
     },
   },
@@ -535,6 +558,8 @@ function alertMessage(alert: Alert, ctx: Context): string {
       return A.crashMessage(alert.event, context);
     case "backup":
       return A.backupMessage(alert.event);
+    case "build_server":
+      return A.buildServerMessage(alert.event, ctx.now);
   }
 }
 
