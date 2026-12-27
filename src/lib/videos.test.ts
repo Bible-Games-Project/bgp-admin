@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { cleanContext } from "./assistant";
 import {
   VIDEOS_PATH,
+  allVideosContext,
+  allVideosSystemPrompt,
   describeVideoContext,
   isVideoContext,
   videoContext,
@@ -45,5 +48,23 @@ describe("videos chat", () => {
     expect(prompt).toContain("can't record or edit video files");
     expect(prompt).toContain("build_chat");
     expect(prompt).toContain('"type":"open"');
+  });
+
+  test("the conversation about all the games is told apart from Ruben's on the same page", () => {
+    expect(isVideoContext(allVideosContext())).toBe(true);
+    expect(isVideoContext({ path: VIDEOS_PATH })).toBe(false);
+    expect(videoQueueLabel(allVideosContext())).toBe("all the games' videos");
+  });
+
+  test("it tells Claude the buttons pressed since the last message", () => {
+    const context = allVideosContext([{ label: "Send to Exodus", outcome: "sent" }]);
+    expect(describeVideoContext(cleanContext(context))).toContain("Send to Exodus → sent");
+    expect(describeVideoContext(allVideosContext([]))).not.toContain("pressed");
+  });
+
+  test("its prompt sends the work to each game's Build chat", () => {
+    const prompt = allVideosSystemPrompt();
+    expect(prompt).toContain("one build_chat action per game");
+    expect(prompt).toContain("game_reels");
   });
 });

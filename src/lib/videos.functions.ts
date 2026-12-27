@@ -1,4 +1,5 @@
-// The Videos page's conversations with Claude, one open per game (src/lib/videos.ts). Kept in
+// The Videos page's conversations with Claude, one open per game and one about all of them
+// (src/lib/videos.ts). Kept in
 // the Build chat's tables as chats of kind 'video'; the build server runs the messages like
 // Ruben's (agent.server.ts, claimTurn).
 import { createServerFn } from "@tanstack/react-start";
@@ -15,20 +16,12 @@ import {
   turnView,
 } from "@/lib/agent.functions";
 import { keepRunnerWatching, previewUrlFor, weeklyBudgetNow } from "@/lib/agent.server";
-import { repoJson } from "@/lib/repo-json.server";
-import {
-  CHANNEL_PATH,
-  PUBLISHED_PATH,
-  REELS_SCHEDULE_PATH,
-  SHORTS_PATH,
-  VIDEO_CONFIG_PATH,
-  VIDEO_SCHEDULE_PATH,
-  scheduledReels,
-} from "@/lib/scheduled-reels";
+import { loadScheduledReels } from "@/lib/scheduled-reels.server";
 import { MAX_PROMPT_CHARS, budgetExhaustedMessage, isActiveTurn } from "@/lib/agent";
 import { cleanContext } from "@/lib/assistant";
 import type { AssistantTurn } from "@/lib/assistant.functions";
-import { videoContext } from "@/lib/videos";
+import { allVideosContext, videoContext } from "@/lib/videos";
+import { loadVideosOverview } from "@/lib/videos-overview.server";
 import {
   MAX_DAYS_AHEAD,
   MAX_FORMAT_CHARS,
@@ -52,15 +45,18 @@ const admin = () => supabaseAdmin as any;
 const nowIso = () => new Date().toISOString();
 const TURNS_SHOWN = 30;
 const appInput = z.object({ appId: z.string().uuid() });
+/** A conversation: a game's, or null for the one about all of them. */
+const chatInput = z.object({ appId: z.string().uuid().nullable() });
 
-async function openChat(supabase: any, appId: string) {
-  const { data, error } = await supabase
+async function openChat(supabase: any, appId: string | null) {
+  const open = supabase
     .from("agent_chats")
     .select("id, created_at")
     .eq("kind", "video")
-    .eq("app_id", appId)
-    .is("archived_at", null)
-    .maybeSingle();
+    .is("archived_at", null);
+  const { data, error } = await (
+    appId ? open.eq("app_id", appId) : open.is("app_id", null)
+  ).maybeSingle();
   if (error) throw new Error(error.message);
   return data as { id: string; created_at: string } | null;
 }
@@ -75,10 +71,10 @@ async function busyIn(chatId: string) {
   return Boolean(data?.length);
 }
 
-/** A game's Videos conversation, polled while the page is open. */
+/** A Videos conversation, polled while the page is open. */
 export const getVideoChat = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input) => appInput.parse(input))
+  .inputValidator((input) => chatInput.parse(input))
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
     await assertAdmin(supabase, userId);
@@ -123,12 +119,14 @@ export const getVideoChat = createServerFn({ method: "GET" })
     };
   });
 
-/** A message in a game's Videos conversation. It waits in the build server's queue. */
+/** A message in a Videos conversation. It waits in the build server's queue. */
 export const sendVideoMessage = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input) =>
-    appInput
+    chatInput
       .extend({
+        /** The buttons pressed since the last message (cleanContext checks them). */
+        ranActions: z.array(z.unknown()).max(20).optional(),
         prompt: z
           .string()
           .trim()
@@ -146,9 +144,11 @@ export const sendVideoMessage = createServerFn({ method: "POST" })
     const [{ account, usage }, settings, { data: app }] = await Promise.all([
       readRunner(supabase),
       readSettings(supabase),
-      supabase.from("apps").select("id, name").eq("id", data.appId).maybeSingle(),
+      data.appId
+        ? supabase.from("apps").select("id, name").eq("id", data.appId).maybeSingle()
+        : { data: null },
     ]);
-    if (!app) throw new Error("This game isn't in the console any more.");
+    if (data.appId && !app) throw new Error("This game isn't in the console any more.");
     if (!account)
       throw new Error("No Claude account is linked yet. Link one in Settings → Claude.");
     if (account.rejectedAt)
@@ -158,15 +158,16 @@ export const sendVideoMessage = createServerFn({ method: "POST" })
     const budget = await weeklyBudgetNow(settings.weeklyBudgetPercent, usage);
     if (budget.exhausted) throw new Error(budgetExhaustedMessage(budget));
 
-    let chat = await openChat(supabase, app.id);
+    const appId = app?.id ?? null;
+    let chat = await openChat(supabase, appId);
     if (!chat) {
       const created = await admin()
         .from("agent_chats")
-        .insert({ kind: "video", app_id: app.id, created_by: userId })
+        .insert({ kind: "video", app_id: appId, created_by: userId })
         .select("id, created_at")
         .single();
       // Two tabs starting the chat at once: the other one won.
-      chat = created.data ?? (await openChat(admin(), app.id));
+      chat = created.data ?? (await openChat(admin(), appId));
       if (!chat) throw new Error(created.error?.message ?? "Couldn't start the chat.");
     }
     if (await busyIn(chat.id))
@@ -178,7 +179,11 @@ export const sendVideoMessage = createServerFn({ method: "POST" })
         chat_id: chat.id,
         app_id: null,
         prompt: data.prompt,
-        context: videoContext(app.id, app.name),
+        context: app
+          ? videoContext(app.id, app.name)
+          : allVideosContext(
+              cleanContext({ path: "/", ranActions: data.ranActions?.slice(-10) }).ranActions,
+            ),
         created_by: userId,
         created_by_email: (context.claims.email as string | undefined) ?? null,
       })
@@ -189,10 +194,10 @@ export const sendVideoMessage = createServerFn({ method: "POST" })
     return { turnId: turn.id as string, chatId: chat.id };
   });
 
-/** Closes a game's Videos conversation: the next message starts a new one. */
+/** Closes a Videos conversation: the next message starts a new one. */
 export const newVideoChat = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input) => appInput.parse(input))
+  .inputValidator((input) => chatInput.parse(input))
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
     await assertAdmin(supabase, userId);
@@ -403,59 +408,29 @@ export const getScheduledReels = createServerFn({ method: "GET" })
   .inputValidator((input) => appInput.parse(input))
   .handler(async ({ data, context }) => {
     await assertAdmin(context.supabase, context.userId);
-    const { data: app, error } = await admin()
-      .from("apps")
-      .select("id, github_owner, github_repo, default_ref")
-      .eq("id", data.appId)
-      .maybeSingle();
-    if (error) throw new Error(error.message);
-    if (!app || !isWebGame(app) || isSelfRepo(app.github_owner, app.github_repo))
-      return { hasRepo: false as const };
-    const [
-      published,
-      channel,
-      shorts,
-      reelsSchedule,
-      videoSchedule,
-      videoConfig,
-      previewUrl,
-      metrics,
-    ] = await Promise.all([
-      repoJson(app, PUBLISHED_PATH),
-      repoJson(app, CHANNEL_PATH),
-      repoJson(app, SHORTS_PATH),
-      repoJson(app, REELS_SCHEDULE_PATH).catch(() => undefined),
-      repoJson(app, VIDEO_SCHEDULE_PATH).catch(() => undefined),
-      repoJson(app, VIDEO_CONFIG_PATH).catch(() => undefined),
-      previewUrlFor(app).catch(() => null),
-      // The reels show even when their numbers can't be read.
-      metricsOfApp(app.id).catch(() => ({
-        connected: false,
-        last4: null,
-        rejected: false,
-        byJob: {},
-      })),
-    ]);
-    return {
-      hasRepo: true as const,
-      hasLog: published !== undefined || reelsSchedule !== undefined || videoSchedule !== undefined,
-      metrics,
-      ...scheduledReels(published, channel, previewUrl, new Date(), shorts, reelsSchedule, {
-        schedule: videoSchedule,
-        config: videoConfig,
-      }),
-    };
+    return loadScheduledReels(data.appId);
+  });
+
+// --- Every brand together (videos-overview.ts) -------------------------------------------------
+
+/** Every brand's posts, still to come out and already out, read from Upload-Post now. */
+export const getVideosOverview = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    await assertAdmin(context.supabase, context.userId);
+    return loadVideosOverview();
   });
 
 // --- The published reels' metrics (reel-metrics.ts) -------------------------------------------
 
 /**
  * Keeps the team's Upload-Post API key for the reels' metrics, after asking Upload-Post
- * whether it takes it. Only the server ever reads it back; then reads the game's metrics.
+ * whether it takes it. Only the server ever reads it back; then reads the game's metrics, or
+ * some of every game's when it's pasted on the "All" view (no appId).
  */
 export const connectUploadPost = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input) => appInput.extend({ key: z.string().max(10_000) }).parse(input))
+  .inputValidator((input) => chatInput.extend({ key: z.string().max(10_000) }).parse(input))
   .handler(async ({ data, context }) => {
     await assertAdmin(context.supabase, context.userId);
     const parsed = uploadPostKeyFrom(data.key);
@@ -483,7 +458,9 @@ export const connectUploadPost = createServerFn({ method: "POST" })
         { onConflict: "id" },
       );
     if (error) throw new Error(error.message);
-    const read = await refreshReelMetrics({ appIds: [data.appId] }).catch(() => null);
+    const read = await refreshReelMetrics({ appIds: data.appId ? [data.appId] : null }).catch(
+      () => null,
+    );
     return { ok: true, read: read?.read ?? 0 };
   });
 

@@ -60,6 +60,12 @@ export function useRunAction() {
         return "opened";
       case "build_chat":
         await buildFn({ data: { appId: action.appId, prompt: action.message } });
+        // The Videos page keeps the person there: Claude may propose one for each game, and
+        // each game's conversation is on that same page.
+        if (window.location.pathname === "/videos") {
+          qc.invalidateQueries({ queryKey: ["build-chat", action.appId] });
+          return "sent to the game's Build chat; the answer shows in that game's conversation on this page";
+        }
         await navigate({ to: "/apps/$id/build", params: { id: action.appId } });
         return "sent to the Build chat";
       case "run_checks":

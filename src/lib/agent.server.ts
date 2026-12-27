@@ -37,7 +37,12 @@ import {
 import { assistantSystemPrompt, cleanContext, describeContext } from "@/lib/assistant";
 import { TRANSLATE_EFFORT, translateSystemPrompt } from "@/lib/store-translate";
 import { isScreenshotsContext, screenshotsSystemPrompt } from "@/lib/store-screenshots";
-import { describeVideoContext, videoSystemPrompt } from "@/lib/videos";
+import {
+  allVideosSystemPrompt,
+  describeVideoContext,
+  isAllVideos,
+  videoSystemPrompt,
+} from "@/lib/videos";
 import { saveReelPlan } from "@/lib/video-reels.server";
 import { isReelsBrief } from "@/lib/video-reels";
 
@@ -461,7 +466,7 @@ async function claimTurn(turn: any, now: Date) {
     };
   }
 
-  // A game's Videos chat (videos.ts): run like Ruben's messages (no repository, the
+  // A game's Videos chat, or the one about all of them (videos.ts): run like Ruben's messages (no repository, the
   // console's read-only tools), resuming the game's conversation, as its video producer.
   if (chat?.kind === "video") {
     const toolToken = `ast_${crypto.randomUUID()}${crypto.randomUUID()}`.replace(/-/g, "");
@@ -478,7 +483,7 @@ async function claimTurn(turn: any, now: Date) {
       effort: settings.effort,
       budget,
       toolToken,
-      systemPrompt: videoSystemPrompt(),
+      systemPrompt: isAllVideos(context) ? allVideosSystemPrompt() : videoSystemPrompt(),
     };
   }
 

@@ -13,7 +13,7 @@ import {
   sameSecret,
 } from "@/lib/agent";
 import { weeklyBudgetNow } from "@/lib/agent.server";
-import { appStoreIds, isWebGame } from "@/lib/app-kind";
+import { appStoreIds, buildRepoOf, isWebGame } from "@/lib/app-kind";
 import { loadDownloads } from "@/lib/downloads.functions";
 import { downloadBuckets } from "@/lib/downloads";
 import { readExpenses } from "@/lib/expenses.server";
@@ -21,7 +21,12 @@ import { monthlyShare, periodProfit, priceLabel } from "@/lib/expenses";
 import { loadHome } from "@/lib/home.functions";
 import { readIncome } from "@/lib/income-sync.server";
 import { byApp } from "@/lib/income";
+import { isSelfRepo } from "@/lib/self-repo";
 import type { AppStoreState, DeploysState, ReviewsState } from "@/lib/monitor";
+import { totalViews } from "@/lib/reel-metrics";
+import { loadScheduledReels } from "@/lib/scheduled-reels.server";
+import { reelSchedule } from "@/lib/video-reels";
+import { loadVideosOverview } from "@/lib/videos-overview.server";
 
 const db = () => supabaseAdmin as any;
 
@@ -325,6 +330,74 @@ const TOOLS: Tool[] = [
           apps: entries.map(([id, s]) => ({ appId: id, app: names.get(id) ?? id, ...s })),
         };
       });
+    },
+  },
+  {
+    name: "videos",
+    description:
+      "Every brand's reels and posts (Videos page), read from Upload-Post now: each brand (an Upload-Post profile) with its games, networks and any to connect again; what is still to come out; the latest posts already out, with links, views and what failed on which network; and each game's reel settings (weekly reels, scheduled without asking, comments answered). Dates are UTC. Includes brands with no game in the console.",
+    input: noArgs,
+    run: async () => {
+      const [overview, { data: apps }, { data: settings }] = await Promise.all([
+        loadVideosOverview(),
+        db().from("apps").select("*").eq("is_active", true).order("name"),
+        db()
+          .from("video_settings")
+          .select(
+            "app_id, weekly_reels, format, days_ahead, check_weekday, auto_schedule, answer_comments",
+          ),
+      ]);
+      const { last4: _last4, connected, rejected, brands, pending, published, ...rest } = overview;
+      return {
+        uploadPost: !connected
+          ? "not connected: the key has to be pasted on the Videos page"
+          : rejected
+            ? "Upload-Post turned the key down: it has to be pasted again on the Videos page"
+            : "connected",
+        brands,
+        pending: pending.slice(0, 150).map(({ key: _key, ...p }) => p),
+        published: published.map(({ key: _key, ...p }) => p),
+        ...rest,
+        games: (apps ?? []).map((a: any) => {
+          const s = (settings ?? []).find((row: any) => row.app_id === a.id);
+          return {
+            id: a.id,
+            name: a.name,
+            hasBuildChat: Boolean(buildRepoOf(a)) && !isSelfRepo(a.github_owner, a.github_repo),
+            weeklyReels: Boolean(s?.weekly_reels),
+            ...reelSchedule(s),
+            answersComments: Boolean(s?.answer_comments),
+            format: excerpt(s?.format, 600),
+          };
+        }),
+      };
+    },
+  },
+  {
+    name: "game_reels",
+    description:
+      "One web game's reels, from the files its Build chat keeps in the game's repo: made and not scheduled yet (testing), scheduled (pending) and already out (published, the latest 40, with their views), each with its number, id, title and video. Dates are UTC; timeZone is the game's.",
+    input: appIdArg,
+    run: async ({ appId }) => {
+      const app = await appRow(appId);
+      const reels = await loadScheduledReels(app.id);
+      if (!reels.hasRepo)
+        return { app: app.name, note: "It has no repo in the console, so no reels of its own." };
+      return {
+        app: app.name,
+        brand: reels.profile,
+        timeZone: reels.timeZone,
+        keepsALog: reels.hasLog,
+        testing: reels.unscheduled.map(({ thumbnailUrl: _t, ...r }) => r),
+        pending: reels.upcoming.map(({ thumbnailUrl: _t, jobs: _j, ...r }) => r),
+        published: reels.past.slice(0, 40).map(({ thumbnailUrl: _t, jobs, ...r }) => {
+          const views = jobs
+            .map((job) => reels.metrics.byJob[job]?.platforms)
+            .filter((p) => p && Object.keys(p).length)
+            .map((p) => totalViews(p!));
+          return { ...r, views: views.length ? views.reduce((a, b) => a + b, 0) : null };
+        }),
+      };
     },
   },
   {

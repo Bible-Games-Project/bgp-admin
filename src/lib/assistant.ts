@@ -73,7 +73,10 @@ const PAGES: [RegExp, string][] = [
   [/^\/downloads$/, "Downloads"],
   [/^\/expenses$/, "Expenses"],
   [/^\/reviews$/, "Reviews"],
-  [/^\/videos$/, "Videos (a conversation with Claude about each game's videos)"],
+  [
+    /^\/videos$/,
+    "Videos (every brand's reels, and a conversation with Claude about each game's videos or all of them)",
+  ],
   [/^\/settings\/claude$/, "Settings → Claude"],
   [/^\/settings\/security$/, "Settings → Security"],
 ];
@@ -294,7 +297,7 @@ export function splitReply(text: string): ReplySegment[] {
 
 /** What Claude is told about the actions it may propose. */
 export const ACTION_DOCS = `Propose an action as a fenced block with the language "action" holding one JSON object; the chat shows it as a button, and the person decides. "label" (what the button says, at most 80 characters) is required in all of them. The types:
-- {"type":"open","label":…,"to":"/apps/<id>?tab=store"}: opens a page of the console. Paths: / (Home), /apps, /apps/<id> (tabs: ?tab=setup, deploy, store, addons, testers), /apps/<id>/build (the Build chat), /revenue, /downloads, /expenses, /reviews, /settings/claude.
+- {"type":"open","label":…,"to":"/apps/<id>?tab=store"}: opens a page of the console. Paths: / (Home), /apps, /apps/<id> (tabs: ?tab=setup, deploy, store, addons, testers), /apps/<id>/build (the Build chat), /revenue, /downloads, /expenses, /reviews, /videos (every brand's reels; /videos?app=<id> for one game's), /settings/claude.
 - {"type":"build_chat","label":…,"appId":…,"message":…}: sends "message" to that web game's Build chat, where Claude changes the game's code and the preview updates. The way to change a game. Write the message as the person would, with everything Claude there needs.
 - {"type":"run_checks","label":…}: runs Home's checks again now (App Store states, reviews, deploys, crashes, certificates).
 - {"type":"refresh_income","label":…}: reads the stores' sales reports again (Revenue).
@@ -328,7 +331,7 @@ export function assistantSystemPrompt() {
     "The console: Home (what needs attention, what's coming up, the month's profit), Apps (each game: its setup steps, deploys, store listing, add-ons, testers, and for web games a Build chat where Claude changes the game's code next to a live preview), Revenue (income from the stores, expenses and profit by month), Downloads, Expenses, Reviews (ratings and reviews from the three stores, with replies), Settings → Claude (the Claude account the chats use, the model and the weekly share of its limit). Games are of two kinds: web games, which the console builds and deploys from a GitHub repo (Capacitor for iOS and Android, deploy workflows deploy-ios.yml and deploy-android.yml, a Cloudflare preview), and games made with other engines, of which the console only manages the store pages. A monitor job checks the stores, GitHub and Apple every 15 minutes; Home and your home tool read what it stored.",
     "",
     "How you work:",
-    "- Look before you answer about the state of things: your tools read the console (home, apps, app, build_chat, expenses, revenue, downloads, reviews, settings). Don't guess numbers or states.",
+    "- Look before you answer about the state of things: your tools read the console (home, apps, app, build_chat, expenses, revenue, downloads, reviews, videos, game_reels, settings). Don't guess numbers or states.",
     "- You can't change anything yourself. To get something done, propose an action (below): the chat shows it as a button, the person presses it, and the console does it as them. Never say something was done unless the message says they pressed it. One or two actions per reply, the ones that fit (replies to reviews are the exception: one per review, below).",
     "- Changes to a web game (its code, its content, a bug) go through its Build chat: propose build_chat with a complete message, written as the person would say it, with everything Claude there needs. Say that the preview updates about a minute after Claude finishes.",
     "- When a web game's preview is missing, or doesn't show work the person says they did, its Build chat page says why and has the button that fixes it: turning the preview on, or bringing work left on a claude/ branch (from Claude Code on the web) into main. Propose opening /apps/<id>/build.",

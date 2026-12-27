@@ -420,14 +420,29 @@ function NetworkLines({ numbers }: { numbers: ReelNumbers }) {
  * Above the published reels: where the numbers come from, and the box for the Upload-Post key
  * when there's none (or Upload-Post turned it down).
  */
-function MetricsBar({ appId, metrics }: { appId: string; metrics: GameReelMetrics }) {
+export function MetricsBar({
+  appId,
+  metrics,
+  about = "Views, likes, shares, how much people watch and new followers, on each network.",
+  title = "See how each reel is doing",
+}: {
+  /** Null on the "All" view, where the key serves every brand. */
+  appId: string | null;
+  metrics: Pick<GameReelMetrics, "connected" | "rejected" | "last4">;
+  /** What the key is for, in the box that asks for it. */
+  about?: string;
+  title?: string;
+}) {
   const qc = useQueryClient();
   const connectFn = useServerFn(connectUploadPost);
   const disconnectFn = useServerFn(disconnectUploadPost);
   const refreshFn = useServerFn(refreshReelMetricsNow);
   const [key, setKey] = useState("");
   const [changing, setChanging] = useState(false);
-  const reload = () => qc.invalidateQueries({ queryKey: ["scheduled-reels"] });
+  const reload = () => {
+    qc.invalidateQueries({ queryKey: ["scheduled-reels"] });
+    qc.invalidateQueries({ queryKey: ["videos-overview"] });
+  };
   const connect = useMutation({
     mutationFn: () => connectFn({ data: { appId, key } }),
     onSuccess: (r) => {
@@ -451,7 +466,7 @@ function MetricsBar({ appId, metrics }: { appId: string; metrics: GameReelMetric
     onError: (e: Error) => toast.error(e.message),
   });
   const refresh = useMutation({
-    mutationFn: () => refreshFn({ data: { appId } }),
+    mutationFn: async () => (appId ? refreshFn({ data: { appId } }) : { read: 0 }),
     onSuccess: (r) => {
       toast.success(r.read > 0 ? "Updated." : "Already up to date: each reel is read once a day.");
       reload();
@@ -499,13 +514,13 @@ function MetricsBar({ appId, metrics }: { appId: string; metrics: GameReelMetric
       <div className="flex items-center gap-2">
         <BarChart3 className="h-4 w-4 text-primary" />
         <p className="text-sm font-medium">
-          {metrics.rejected ? "Upload-Post turned the key down" : "See how each reel is doing"}
+          {metrics.rejected ? "Upload-Post turned the key down" : title}
         </p>
       </div>
       <p className="text-xs text-muted-foreground">
         {metrics.rejected
           ? "Paste the key again, as it is now on Upload-Post's website (API Keys)."
-          : "Views, likes, shares, how much people watch and new followers, on each network. Paste your Upload-Post API key once (on Upload-Post's website, API Keys): only the console's server keeps it, and it costs nothing extra."}
+          : `${about} Paste your Upload-Post API key once (on Upload-Post's website, API Keys): only the console's server keeps it, and it costs nothing extra.`}
       </p>
       <form
         className="flex gap-1.5"

@@ -6,6 +6,7 @@ import { formatDistanceToNowStrict } from "date-fns";
 import {
   ArrowUp,
   Clapperboard,
+  LayoutGrid,
   Loader2,
   MessageSquarePlus,
   Mic,
@@ -18,6 +19,7 @@ import { TurnView } from "@/components/assistant/Ruben";
 import { WeeklyReels } from "@/components/videos/WeeklyReels";
 import { ScheduledReels } from "@/components/videos/ScheduledReels";
 import { ReelComments } from "@/components/videos/ReelComments";
+import { AllReels } from "@/components/videos/AllReels";
 import { useDictation } from "@/components/build/useDictation";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -40,9 +42,10 @@ import { isCurrentUserAdmin } from "@/lib/deploy.functions";
 import { getVideoChat, newVideoChat, sendVideoMessage } from "@/lib/videos.functions";
 import { cn } from "@/lib/utils";
 
-// The Videos page: pick a game, and talk with Claude about its videos. A web game's
-// conversation here is its Build chat, the same one as on its Build page: Claude has the
-// game's code, its tools (recording, voice) and its keys, so it can do everything from here.
+// The Videos page. It opens on "All": a conversation with Claude about every game's and brand's
+// videos, next to all their posts (AllReels.tsx). Or pick a game, and talk about its videos: a
+// web game's conversation here is its Build chat, the same one as on its Build page. Claude has
+// the game's code, its tools (recording, voice) and its keys, so it can do everything from here.
 // A game without a repo gets a conversation of its own (src/lib/videos.ts), which plans and
 // writes. Either way it's shared by the team and kept until someone starts a new one.
 
@@ -60,6 +63,12 @@ const EXAMPLES = [
   "Propose this week's reels for this game, in our format.",
   "Let's set our reel format: 20–30 seconds, a hook in the first 2 seconds, gameplay, and a call to download.",
   "Write the caption and hashtags for a reel about the first level.",
+];
+
+const ALL_EXAMPLES = [
+  "What's coming out this week on each brand, and which one runs out of posts first?",
+  "Which reels did best this month? Propose the same idea for the other games.",
+  "Plan next week for all the games and send each one its reels to make.",
 ];
 
 const ago = (iso: string) => formatDistanceToNowStrict(new Date(iso), { addSuffix: true });
@@ -110,16 +119,24 @@ function VideosPage() {
         <span className="label-mono">marketing</span>
         <h1 className="text-2xl font-display font-semibold tracking-tight mt-1">Videos</h1>
         <p className="text-sm text-muted-foreground mt-1">
-          A conversation with Claude about each game's videos: reels, shorts and YouTube. For a web
-          game it's the game's Build chat, so Claude can record the game, add the voice and use the
-          game's own tools from here. Turn on the weekly reels and Claude makes next week's every
-          Sunday night for you to review, and the Build chat can answer your reels' comments every
-          night. On the side, the game's reels: the ones still to come out and the ones already
-          published.
+          {app
+            ? "A conversation with Claude about this game's videos: reels, shorts and YouTube. For a web game it's the game's Build chat, so Claude can record the game, add the voice and use the game's own tools from here. Turn on the weekly reels and Claude makes next week's every Sunday night for you to review, and the Build chat can answer your reels' comments every night. On the side, the game's reels: the ones still to come out and the ones already published."
+            : "Your reels, shorts and YouTube videos, all in one place. Talk with Claude about every game and brand at once, and press its buttons to send each game its work. On the side, what every brand has scheduled and published. To work on one game's videos, pick it."}
         </p>
       </div>
 
       <div className="flex gap-2 overflow-x-auto pb-1">
+        <button
+          type="button"
+          onClick={() => navigate({ search: {} })}
+          className={cn(
+            "shrink-0 inline-flex items-center gap-2 rounded-full border px-3 h-9 text-sm",
+            app ? "border-border hover:bg-muted" : "border-primary bg-primary/10 font-medium",
+          )}
+        >
+          <LayoutGrid className="h-4 w-4 text-primary" />
+          All
+        </button>
         {apps.map((a) => (
           <button
             key={a.id}
@@ -152,9 +169,11 @@ function VideosPage() {
           <ScheduledReels key={`scheduled-${app.id}`} appId={app.id} appName={app.name} />
         </div>
       ) : (
-        <div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">
-          <Clapperboard className="h-8 w-8 mx-auto mb-3 text-primary" />
-          Pick a game to talk with Claude about its videos.
+        <div className="flex flex-col lg:flex-row lg:items-start gap-5">
+          <div className="flex-1 min-w-0">
+            <VideoChat appId={null} appName="all the games" />
+          </div>
+          <AllReels />
         </div>
       )}
     </div>
@@ -264,7 +283,10 @@ function BuildVideoChat({
   );
 }
 
-function VideoChat({ appId, appName }: { appId: string; appName: string }) {
+/** The Videos chat: of a game without a Build chat, or (appId null) of all the games. */
+function VideoChat({ appId, appName }: { appId: string | null; appName: string }) {
+  // The buttons pressed since the last message, for Claude to know with the next one.
+  const ran = useRef<{ label: string; outcome: string }[]>([]);
   const [draft, setDraft] = useState("");
   const qc = useQueryClient();
   const getFn = useServerFn(getVideoChat);
@@ -306,8 +328,12 @@ function VideoChat({ appId, appName }: { appId: string; appName: string }) {
   }, [draft]);
 
   const send = useMutation({
-    mutationFn: (prompt: string) => sendFn({ data: { appId, prompt } }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: chatKey }),
+    mutationFn: (prompt: string) =>
+      sendFn({ data: { appId, prompt, ...(appId ? {} : { ranActions: ran.current }) } }),
+    onSuccess: () => {
+      ran.current = [];
+      qc.invalidateQueries({ queryKey: chatKey });
+    },
     onError: (e: Error) => toast.error(e.message, { duration: 10_000 }),
   });
   const stop = useMutation({
@@ -318,7 +344,12 @@ function VideoChat({ appId, appName }: { appId: string; appName: string }) {
   const newChat = useMutation({
     mutationFn: () => newChatFn({ data: { appId } }),
     onSuccess: () => {
-      toast.success("New conversation. Claude starts fresh for this game.");
+      ran.current = [];
+      toast.success(
+        appId
+          ? "New conversation. Claude starts fresh for this game."
+          : "New conversation. Claude starts fresh.",
+      );
       qc.invalidateQueries({ queryKey: chatKey });
     },
     onError: (e: Error) => toast.error(e.message),
@@ -357,13 +388,15 @@ function VideoChat({ appId, appName }: { appId: string; appName: string }) {
     <div className="flex flex-col rounded-xl border border-border bg-background h-[min(720px,calc(100dvh-16rem))] min-h-[420px]">
       <div className="flex items-center gap-2 border-b border-border px-3 py-2">
         <Clapperboard className="h-4 w-4 text-primary" />
-        <span className="font-display font-semibold text-sm truncate">{appName} · videos</span>
+        <span className="font-display font-semibold text-sm truncate">
+          {appId ? `${appName} · videos` : "All the games and brands"}
+        </span>
         <div className="flex-1" />
         <Button
           size="sm"
           variant="ghost"
           className="h-8 gap-1.5"
-          title="Start a new conversation about this game's videos"
+          title={`Start a new conversation about ${appId ? "this game's" : "all the"} videos`}
           disabled={!turns.length || Boolean(active) || newChat.isPending}
           onClick={() => {
             if (confirm(`Start a new conversation? Claude forgets this one about ${appName}.`))
@@ -390,14 +423,16 @@ function VideoChat({ appId, appName }: { appId: string; appName: string }) {
           <p className="text-sm text-destructive">{(q.error as Error).message}</p>
         ) : turns.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center gap-3 px-2 max-w-md mx-auto">
-            <p className="font-display font-semibold">Videos for {appName}</p>
+            <p className="font-display font-semibold">
+              {appId ? `Videos for ${appName}` : "Every game and brand, in one conversation"}
+            </p>
             <p className="text-sm text-muted-foreground">
-              Tell Claude your reel format once, and ask for the week's videos: ideas, scripts shot
-              by shot, captions, hashtags and YouTube titles. It knows the game from the console.
-              Any language.
+              {appId
+                ? "Tell Claude your reel format once, and ask for the week's videos: ideas, scripts shot by shot, captions, hashtags and YouTube titles. It knows the game from the console. Any language."
+                : "Claude sees what every brand has scheduled and published. Ask how it's going, plan for several games at once, and press the buttons it proposes to send each game its work. Any language."}
             </p>
             <div className="flex flex-col gap-2 w-full pt-1">
-              {EXAMPLES.map((example) => (
+              {(appId ? EXAMPLES : ALL_EXAMPLES).map((example) => (
                 <button
                   key={example}
                   type="button"
@@ -419,7 +454,7 @@ function VideoChat({ appId, appName }: { appId: string; appName: string }) {
               turn={turn}
               waitingFor={data?.waitingFor ?? null}
               runnerOnline={data?.runner.online ?? false}
-              onRan={() => {}}
+              onRan={(label, outcome) => ran.current.push({ label, outcome })}
               showPlace={false}
             />
           ))
@@ -473,7 +508,9 @@ function VideoChat({ appId, appName }: { appId: string; appName: string }) {
                 ? "Claude is working…"
                 : dictation.listening
                   ? "Listening…"
-                  : `Ask Claude about ${appName}'s videos…`
+                  : appId
+                    ? `Ask Claude about ${appName}'s videos…`
+                    : "Ask Claude about all your videos…"
             }
             disabled={Boolean(blocked)}
             className="min-h-[38px] max-h-[200px] resize-none text-sm"
